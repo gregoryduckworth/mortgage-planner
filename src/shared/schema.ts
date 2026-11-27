@@ -1,0 +1,97 @@
+import { z } from "zod";
+
+/** A new interest rate for a part, starting after a number of monthly payments (e.g. when a fixed rate ends). */
+export const RateChangeSchema = z.object({
+  id: z.string(),
+  afterMonths: z.number().int().positive(),
+  annualRate: z.number().min(0).max(1),
+});
+
+export const PartSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  amount: z.number().nonnegative(),
+  annualRate: z.number().min(0).max(1),
+  termYears: z.number().int().positive().max(50),
+  rateChanges: z.array(RateChangeSchema),
+});
+
+const Month = z.number().int().min(1).max(12);
+
+/**
+ * An extra payment of `amount`, made:
+ * - "monthly": every month from fromMonth/fromYear to toMonth/toYear inclusive;
+ * - "yearly": in fromMonth of every year from fromYear to toYear inclusive (toMonth unused);
+ * - "one-off": once, in fromMonth/fromYear (toMonth and toYear unused).
+ * Unused fields are kept so switching type doesn't lose what was entered.
+ */
+export const OverpaymentSchema = z.object({
+  id: z.string(),
+  frequency: z.enum(["monthly", "yearly", "one-off"]),
+  amount: z.number().nonnegative(),
+  fromMonth: Month,
+  fromYear: z.number().int(),
+  toMonth: Month,
+  toYear: z.number().int(),
+});
+
+export const ScenarioSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Fixed chart colour for this scenario, so it keeps its colour whatever else is compared. */
+  colorSlot: z.number().int().min(0).max(7),
+  startYear: z.number().int().min(1900).max(2200),
+  startMonth: z.number().int().min(1).max(12),
+  parts: z.array(PartSchema),
+  overpayments: z.array(OverpaymentSchema),
+  /** Which parts overpayments (and redirected payments) pay down. */
+  allocation: z.enum(["highest-rate-first", "by-balance"]),
+  /** "redirect": a cleared part's payment keeps going to the other parts. "stop": it stops. */
+  whenPartClears: z.enum(["redirect", "stop"]),
+});
+
+export const ScenarioFileSchema = z.object({
+  version: z.literal(2),
+  scenarios: z.array(ScenarioSchema),
+  compared: z.array(z.string()),
+});
+
+/**
+ * Version 1 kept a yearly amount per overpayment and one timing for the whole scenario:
+ * "year-end" paid it in December, "monthly" spread it as a twelfth each month.
+ */
+const V1OverpaymentSchema = z.object({ id: z.string(), fromYear: z.number().int(), toYear: z.number().int(), amountPerYear: z.number().nonnegative() });
+const V1FileSchema = z.object({
+  version: z.literal(1),
+  scenarios: z.array(
+    z.looseObject({ overpayments: z.array(V1OverpaymentSchema), overpaymentTiming: z.enum(["year-end", "monthly"]) }),
+  ),
+  compared: z.array(z.string()),
+});
+
+function fromV1(file: z.infer<typeof V1FileSchema>): unknown {
+  return {
+    ...file,
+    version: 2,
+    scenarios: file.scenarios.map(({ overpaymentTiming, overpayments, ...rest }) => ({
+      ...rest,
+      overpayments: overpayments.map((o): Overpayment =>
+        overpaymentTiming === "monthly"
+          ? { id: o.id, frequency: "monthly", amount: Math.round((o.amountPerYear / 12) * 100) / 100, fromMonth: 1, fromYear: o.fromYear, toMonth: 12, toYear: o.toYear }
+          : { id: o.id, frequency: "yearly", amount: o.amountPerYear, fromMonth: 12, fromYear: o.fromYear, toMonth: 12, toYear: o.toYear },
+      ),
+    })),
+  };
+}
+
+/** Parses a saved scenarios file, upgrading older versions to the current one. */
+export function parseScenarioFile(raw: unknown): ScenarioFile {
+  const v1 = V1FileSchema.safeParse(raw);
+  return ScenarioFileSchema.parse(v1.success ? fromV1(v1.data) : raw);
+}
+
+export type RateChange = z.infer<typeof RateChangeSchema>;
+export type Part = z.infer<typeof PartSchema>;
+export type Overpayment = z.infer<typeof OverpaymentSchema>;
+export type Scenario = z.infer<typeof ScenarioSchema>;
+export type ScenarioFile = z.infer<typeof ScenarioFileSchema>;

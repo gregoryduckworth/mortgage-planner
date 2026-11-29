@@ -7,6 +7,8 @@ export const RateChangeSchema = z.object({
   annualRate: z.number().min(0).max(1),
 });
 
+const Month = z.number().int().min(1).max(12);
+
 export const PartSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -14,9 +16,12 @@ export const PartSchema = z.object({
   annualRate: z.number().min(0).max(1),
   termYears: z.number().int().positive().max(50),
   rateChanges: z.array(RateChangeSchema),
+  /**
+   * The last month in which overpaying more than the yearly allowance costs an early repayment
+   * charge, usually the end of a fixed or tracker deal. No charge applies if it isn't set.
+   */
+  earlyRepaymentCharge: z.object({ untilMonth: Month, untilYear: z.number().int() }).optional(),
 });
-
-const Month = z.number().int().min(1).max(12);
 
 /**
  * An extra payment of `amount`, made:
@@ -35,6 +40,17 @@ export const OverpaymentSchema = z.object({
   toYear: z.number().int(),
 });
 
+/**
+ * The yearly overpayment allowance: `share` of what's owed on 1 January, counted for each part on
+ * its own ("per-part") or for the whole mortgage ("whole"). Lenders differ, so it's a setting.
+ */
+export const OverpaymentAllowanceSchema = z.object({
+  share: z.number().min(0).max(1),
+  basis: z.enum(["per-part", "whole"]),
+});
+
+export const DEFAULT_ALLOWANCE: OverpaymentAllowance = { share: 0.1, basis: "per-part" };
+
 export const ScenarioSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -44,10 +60,16 @@ export const ScenarioSchema = z.object({
   startMonth: z.number().int().min(1).max(12),
   parts: z.array(PartSchema),
   overpayments: z.array(OverpaymentSchema),
-  /** Which parts overpayments (and redirected payments) pay down. */
-  allocation: z.enum(["highest-rate-first", "by-balance"]),
+  /**
+   * Which parts overpayments (and redirected payments) pay down: the highest rate first, or every
+   * part in proportion to its balance or to its monthly payment (how many lenders split an
+   * overpayment you don't direct).
+   */
+  allocation: z.enum(["highest-rate-first", "by-balance", "by-payment"]),
   /** "redirect": a cleared part's payment keeps going to the other parts. "stop": it stops. */
   whenPartClears: z.enum(["redirect", "stop"]),
+  /** How much can be overpaid each year without a charge, while a part has an early repayment charge. */
+  overpaymentAllowance: OverpaymentAllowanceSchema.optional(),
 });
 
 export const ScenarioFileSchema = z.object({
@@ -93,5 +115,6 @@ export function parseScenarioFile(raw: unknown): ScenarioFile {
 export type RateChange = z.infer<typeof RateChangeSchema>;
 export type Part = z.infer<typeof PartSchema>;
 export type Overpayment = z.infer<typeof OverpaymentSchema>;
+export type OverpaymentAllowance = z.infer<typeof OverpaymentAllowanceSchema>;
 export type Scenario = z.infer<typeof ScenarioSchema>;
 export type ScenarioFile = z.infer<typeof ScenarioFileSchema>;

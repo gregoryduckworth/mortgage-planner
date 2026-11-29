@@ -119,6 +119,35 @@ describe("simulate, overpayment allocation", () => {
   });
 });
 
+describe("simulate, overpayments split by monthly payment", () => {
+  it("splits an overpayment in proportion to each part's monthly payment", () => {
+    // At 0%: A pays £500 a month over 10 years, B £500 a month over 5, so they share it equally.
+    const s = scenario({
+      allocation: "by-payment",
+      parts: [part({ name: "A", amount: 60_000, annualRate: 0, termYears: 10 }), part({ name: "B", amount: 30_000, annualRate: 0, termYears: 5 })],
+      overpayments: [overpayment({ amount: 9_000 })],
+    });
+
+    const result = simulate(s);
+
+    expect(result.years[0]?.partBalances).toEqual([49_500, 19_500]);
+  });
+
+  it("gives what a nearly paid-off part can't take to the others", () => {
+    // Month 1 at 0%: A owes £1,100 after its £100 payment, B £119,000 after its £1,000. Split 1:10,
+    // A's share of £22,000 would be £2,000, so it takes £1,100 and B takes the rest.
+    const s = scenario({
+      allocation: "by-payment",
+      parts: [part({ name: "A", amount: 1_200, annualRate: 0, termYears: 1 }), part({ name: "B", amount: 120_000, annualRate: 0, termYears: 10 })],
+      overpayments: [overpayment({ frequency: "one-off", amount: 22_000, fromMonth: 1 })],
+    });
+
+    const result = simulate(s);
+
+    expect(result.months[0]?.partOverpaid).toEqual([1_100, 20_900]);
+  });
+});
+
 describe("simulate, a cleared part's payment with proportional allocation", () => {
   it("shares the cleared part's payment between the others by balance", () => {
     // At 0%: A pays £100 a month and clears after a year; B and C owe £10,800 and £21,600 by then.

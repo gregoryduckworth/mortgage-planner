@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
-import type { Overpayment, Part, RateChange, Scenario } from "../../shared/schema.js";
+import { useId, useMemo, useState } from "react";
+import { allowanceBreaches, type AllowanceBreach } from "../../shared/allowance.js";
+import { DEFAULT_ALLOWANCE, type Overpayment, type OverpaymentAllowance, type Part, type RateChange, type Scenario } from "../../shared/schema.js";
 import { monthlyPayment, partClearings, simulate } from "../../shared/simulate.js";
 import { paymentCount, switchFrequency } from "../../shared/overpayments.js";
 import { duration, money, monthYear, monthsBetween, newId } from "../format.js";
@@ -14,10 +15,115 @@ interface Props {
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString("en-GB", { month: "long" }));
 
+/** The calendar month `count` months after `month`/`year`. */
+function addMonths(month: number, year: number, count: number): { month: number; year: number } {
+  const index = year * 12 + month - 1 + count;
+  return { month: (index % 12) + 1, year: Math.floor(index / 12) };
+}
+
+interface Choice<T extends string> {
+  value: T;
+  label: string;
+  description: string;
+}
+
+const ALLOCATION_OPTIONS: Choice<Scenario["allocation"]>[] = [
+  {
+    value: "highest-rate-first",
+    label: "The highest-rate part first",
+    description: "Everything goes to the part with the highest interest rate until it's paid off, then the next highest. This saves the most interest.",
+  },
+  {
+    value: "by-balance",
+    label: "Every part, by what it owes",
+    description: "Split across the parts in proportion to their balances, so a part owing twice as much gets twice as much.",
+  },
+  {
+    value: "by-payment",
+    label: "Every part, by its monthly payment",
+    description: "Split in proportion to each part's monthly payment. Some lenders do this when you don't say which part an overpayment is for.",
+  },
+];
+
+const CLEARING_OPTIONS: Choice<Scenario["whenPartClears"]>[] = [
+  {
+    value: "redirect",
+    label: "Move its payment to the other parts",
+    description: "You keep paying the same monthly total. The paid-off part's payment goes to the parts still owing, so they're paid off sooner.",
+  },
+  {
+    value: "stop",
+    label: "Stop its payment, so the total drops",
+    description: "Your monthly payment goes down by that part's payment. The other parts carry on with their own payments to the end of their terms.",
+  },
+];
+
+function allowanceBasisOptions(share: number): Choice<OverpaymentAllowance["basis"]>[] {
+  const percent = `${Math.round(share * 1000) / 10}%`;
+  return [
+    {
+      value: "per-part",
+      label: "Each part",
+      description: `Each part has its own allowance of ${percent} of what it owes. Paying more than that into one part costs a charge, even if the total is less.`,
+    },
+    {
+      value: "whole",
+      label: "The whole mortgage",
+      description: `One allowance of ${percent} of the total owed, which you can pay into any part.`,
+    },
+  ];
+}
+
+/** A set of options shown all at once, each with a line on what it does, so choosing one moves nothing. */
+function ChoiceList<T extends string>({
+  name,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: T;
+  options: Choice<T>[];
+  onChange: (value: T) => void;
+}) {
+  const labelId = useId();
+  return (
+    <div className="field">
+      <span id={labelId} className="field-label">
+        {label}
+      </span>
+      <div className="choice-list" role="radiogroup" aria-labelledby={labelId}>
+        {options.map((o) => (
+          <label key={o.value} className="choice">
+            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
+            <span className="choice-text">
+              <span className="choice-label">{o.label}</span>
+              <span className="choice-description">{o.description}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [showClearingInfo, setShowClearingInfo] = useState(false);
   const set = <K extends keyof Scenario>(key: K, value: Scenario[K]) => onChange({ ...scenario, [key]: value });
+  const hasCharge = scenario.parts.some((p) => p.amount > 0 && p.earlyRepaymentCharge);
+  const allowance = scenario.overpaymentAllowance ?? DEFAULT_ALLOWANCE;
+  const setAllowance = (next: Partial<OverpaymentAllowance>) => set("overpaymentAllowance", { ...allowance, ...next });
+  const { breaches, movedPayments } = useMemo(() => {
+    if (!hasCharge) return { breaches: [], movedPayments: false };
+    const result = simulate(scenario);
+    const breaches = allowanceBreaches(scenario, result);
+    const lastYear = Math.max(...breaches.map((b) => b.year));
+    // Whether a paid-off part's payment has moved to the others by then, adding to what's overpaid.
+    const movedPayments = scenario.whenPartClears === "redirect" && partClearings(scenario, result).some((c) => c.year <= lastYear);
+    return { breaches, movedPayments };
+  }, [hasCharge, scenario]);
 
   const setPart = (id: string, next: Partial<Part>) =>
     set("parts", scenario.parts.map((p) => (p.id === id ? { ...p, ...next } : p)));
@@ -72,6 +178,8 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
           <PartRow
             key={part.id}
             part={part}
+            startMonth={scenario.startMonth}
+            startYear={scenario.startYear}
             canRemove={scenario.parts.length > 1}
             onChange={(next) => setPart(part.id, next)}
             onRemove={() => set("parts", scenario.parts.filter((p) => p.id !== part.id))}
@@ -94,50 +202,62 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
           />
         ))}
       </ul>
+      {breaches.length > 0 && <AllowanceWarning breaches={breaches} scenario={scenario} movedPayments={movedPayments} />}
       <button type="button" className="button" onClick={addOverpayment}>
         Add overpayment
       </button>
 
       <h3 className="group-title">How payments work</h3>
       <div className="choices">
-        <label className="field">
-          <span className="field-label">Overpayments pay off</span>
-          <select className="field-input" value={scenario.allocation} onChange={(e) => set("allocation", e.target.value as Scenario["allocation"])}>
-            <option value="highest-rate-first">The highest-rate part first</option>
-            <option value="by-balance">Every part, in proportion to its balance</option>
-          </select>
-        </label>
+        <ChoiceList
+          name={`allocation-${scenario.id}`}
+          label="Overpayments pay off"
+          value={scenario.allocation}
+          options={ALLOCATION_OPTIONS}
+          onChange={(v) => set("allocation", v)}
+        />
         <div className="field">
-          <span className="field-label-row">
-            <label htmlFor={`clears-${scenario.id}`} className="field-label">
-              When a part is paid off
-            </label>
-            <button
-              type="button"
-              className="info-button"
-              aria-expanded={showClearingInfo}
-              aria-controls={`clears-info-${scenario.id}`}
-              onClick={() => setShowClearingInfo((open) => !open)}
-            >
-              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                <circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M8 7.25v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                <circle cx="8" cy="4.9" r="0.95" fill="currentColor" />
-              </svg>
-              {showClearingInfo ? "Hide explanation" : "What does this mean?"}
-            </button>
-          </span>
-          <select
-            id={`clears-${scenario.id}`}
-            className="field-input"
+          <ChoiceList
+            name={`clears-${scenario.id}`}
+            label="When a part is paid off"
             value={scenario.whenPartClears}
-            onChange={(e) => set("whenPartClears", e.target.value as Scenario["whenPartClears"])}
-          >
-            <option value="redirect">Move its payment to the other parts</option>
-            <option value="stop">Stop its payment, so the total drops</option>
-          </select>
-          {showClearingInfo && <ClearingInfo id={`clears-info-${scenario.id}`} scenario={scenario} />}
+            options={CLEARING_OPTIONS}
+            onChange={(v) => set("whenPartClears", v)}
+          />
+          <ClearingInfo scenario={scenario} />
         </div>
+        {hasCharge && (
+          <div className="field" role="group" aria-labelledby={`allowance-${scenario.id}`}>
+            <span id={`allowance-${scenario.id}`} className="field-label">
+              Yearly overpayment allowance
+            </span>
+            <p className="hint allowance-hint">
+              While a part has an early repayment charge, usually until its fixed or tracker deal ends, you can overpay up to this
+              share of what you owe on 1 January each year without a charge. Overpay more and the charge is taken on the extra.
+              Your mortgage offer gives the figure.
+            </p>
+            <div className="allowance-row">
+              <NumberField
+                label="Allowance"
+                hideLabel
+                suffix="%"
+                scale={100}
+                max={100}
+                value={allowance.share}
+                onChange={(v) => setAllowance({ share: v })}
+                className="field-narrow"
+              />
+              <span className="allowance-text">of what's owed on 1 January</span>
+            </div>
+            <ChoiceList
+              name={`allowance-basis-${scenario.id}`}
+              label="Counted for"
+              value={allowance.basis}
+              options={allowanceBasisOptions(allowance.share)}
+              onChange={(v) => setAllowance({ basis: v })}
+            />
+          </div>
+        )}
       </div>
 
       <div className="danger-zone">
@@ -161,31 +281,50 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
   );
 }
 
-function PartRow({ part, canRemove, onChange, onRemove }: { part: Part; canRemove: boolean; onChange: (p: Partial<Part>) => void; onRemove: () => void }) {
+interface PartRowProps {
+  part: Part;
+  startMonth: number;
+  startYear: number;
+  canRemove: boolean;
+  onChange: (p: Partial<Part>) => void;
+  onRemove: () => void;
+}
+
+function PartRow({ part, startMonth, startYear, canRemove, onChange, onRemove }: PartRowProps) {
   const termMonths = part.termYears * 12;
+  const erc = part.earlyRepaymentCharge;
+  /** Charges usually last until the deal ends: the month before the first rate change, or five years in. */
+  const addCharge = () => {
+    const firstChange = Math.min(...part.rateChanges.map((c) => c.afterMonths).filter((m) => m < termMonths), 60);
+    const until = addMonths(startMonth, startYear, firstChange - 1);
+    onChange({ earlyRepaymentCharge: { untilMonth: until.month, untilYear: until.year } });
+  };
   const payment = monthlyPayment(part.amount, part.annualRate, termMonths);
   const setChange = (id: string, next: Partial<RateChange>) =>
     onChange({ rateChanges: part.rateChanges.map((c) => (c.id === id ? { ...c, ...next } : c)) });
 
   return (
     <li className="part">
+      <div className="part-head">
+        <input
+          className="part-name"
+          aria-label="Part name"
+          placeholder="Name this part"
+          value={part.name}
+          onChange={(e) => onChange({ name: e.target.value })}
+        />
+        {canRemove && (
+          <button type="button" className="link-button link-quiet" aria-label={`Remove ${part.name || "this part"}`} onClick={onRemove}>
+            Remove
+          </button>
+        )}
+      </div>
       <div className="part-fields">
-        <label className="field field-wide">
-          <span className="field-label">Part</span>
-          <input className="field-input" value={part.name} onChange={(e) => onChange({ name: e.target.value })} />
-        </label>
         <NumberField label="Amount" prefix="£" value={part.amount} onChange={(v) => onChange({ amount: v })} />
         <NumberField label="Rate" suffix="%" scale={100} max={100} value={part.annualRate} onChange={(v) => onChange({ annualRate: v })} className="field-narrow" />
         <NumberField label="Term" suffix="years" integer min={1} max={50} value={part.termYears} onChange={(v) => onChange({ termYears: v })} className="field-narrow" />
       </div>
-      <p className="part-payment">
-        {money(payment, true)} a month
-        {canRemove && (
-          <button type="button" className="link-button link-danger" onClick={onRemove}>
-            Remove part
-          </button>
-        )}
-      </p>
+      <p className="part-payment">{money(payment, true)} a month</p>
 
       {part.rateChanges.length > 0 && (
         <ul className="rules rate-changes">
@@ -216,17 +355,39 @@ function PartRow({ part, canRemove, onChange, onRemove }: { part: Part; canRemov
           ))}
         </ul>
       )}
-      <button
-        type="button"
-        className="link-button"
-        onClick={() =>
-          onChange({
-            rateChanges: [...part.rateChanges, { id: newId(), afterMonths: Math.min(60, termMonths - 1), annualRate: part.annualRate }],
-          })
-        }
-      >
-        Add a rate change
-      </button>
+      {erc && (
+        <div className="rules rate-changes">
+          <div className="rule">
+            <MonthYearField
+              label="Early repayment charge until"
+              month={erc.untilMonth}
+              year={erc.untilYear}
+              onChange={(month, year) => onChange({ earlyRepaymentCharge: { untilMonth: month, untilYear: year } })}
+            />
+            <button type="button" className="icon-button" aria-label="Remove the early repayment charge" onClick={() => onChange({ earlyRepaymentCharge: undefined })}>
+              Remove
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="part-actions">
+        <button
+          type="button"
+          className="link-button"
+          onClick={() =>
+            onChange({
+              rateChanges: [...part.rateChanges, { id: newId(), afterMonths: Math.min(60, termMonths - 1), annualRate: part.annualRate }],
+            })
+          }
+        >
+          Add a rate change
+        </button>
+        {!erc && (
+          <button type="button" className="link-button" onClick={addCharge}>
+            Add an early repayment charge
+          </button>
+        )}
+      </div>
     </li>
   );
 }
@@ -336,38 +497,28 @@ const listNames = (names: string[]): string =>
  * Explains the "when a part is paid off" setting with this scenario's own figures: what happens as
  * each part is paid off, and what choosing the other option would change.
  */
-function ClearingInfo({ id, scenario }: { id: string; scenario: Scenario }) {
+function ClearingInfo({ scenario }: { scenario: Scenario }) {
   const parts = scenario.parts.filter((p) => p.amount > 0);
   const redirect = scenario.whenPartClears === "redirect";
-  const result = simulate(scenario);
-  const other = simulate({ ...scenario, whenPartClears: redirect ? "stop" : "redirect" });
-  const clearings = partClearings(scenario, result);
+  const { result, other, clearings } = useMemo(() => {
+    const result = simulate(scenario);
+    const other = simulate({ ...scenario, whenPartClears: redirect ? "stop" : "redirect" });
+    return { result, other, clearings: partClearings(scenario, result) };
+  }, [scenario, redirect]);
   const name = (i: number) => parts[i]?.name || `Part ${i + 1}`;
 
   const months = result.payoff && other.payoff ? monthsBetween(result.payoff, other.payoff) : null;
   const interest = Math.round(other.totalInterest - result.totalInterest);
 
   return (
-    <div id={id} className="info-panel">
-      {redirect ? (
-        <p>
-          When a part is paid off, you keep paying the same monthly total. Its payment carries on and goes to the parts still
-          owing ({scenario.allocation === "highest-rate-first" ? "the highest rate first" : "split by balance"}), so they're
-          paid off sooner.
-        </p>
-      ) : (
-        <p>
-          When a part is paid off, its payment stops and your monthly total goes down. The other parts carry on with their own
-          payments until the end of their terms.
-        </p>
-      )}
-
+    <div className="info-panel">
+      <p className="info-heading">In this scenario</p>
       {parts.length < 2 ? (
         <p>This scenario has one part, so this setting makes no difference.</p>
-      ) : clearings.length > 0 ? (
-        <>
-          <p className="info-heading">In this scenario</p>
-          <ul>
+      ) : clearings.length === 0 ? (
+        <p>No part is paid off while others still owe, so this setting makes no difference here.</p>
+      ) : (
+        <ul>
             {clearings.map((c) => (
               <li key={c.part}>
                 <strong>{monthYear(c, "short")}:</strong> {name(c.part)} is paid off.{" "}
@@ -378,9 +529,8 @@ function ClearingInfo({ id, scenario }: { id: string; scenario: Scenario }) {
                   : `Your monthly payment drops from ${money(c.paymentBefore, true)} to ${money(c.paymentAfter, true)}.`}
               </li>
             ))}
-          </ul>
-        </>
-      ) : null}
+        </ul>
+      )}
 
       {parts.length > 1 && result.payoff && other.payoff && months !== null && months !== 0 && (
         <p>
@@ -388,6 +538,41 @@ function ClearingInfo({ id, scenario }: { id: string; scenario: Scenario }) {
             ? `If each payment stopped instead, you'd be mortgage-free in ${monthYear(other.payoff)}, ${duration(months)} later, and pay ${money(interest)} more interest.`
             : `If you kept paying the same total instead, you'd be mortgage-free in ${monthYear(other.payoff)}, ${duration(-months)} sooner, and pay ${money(-interest)} less interest.`}
         </p>
+      )}
+    </div>
+  );
+}
+
+const SHOWN_BREACHES = 5;
+
+/** Years in which the planned overpayments go over the yearly allowance, while a charge applies. */
+function AllowanceWarning({ breaches, scenario, movedPayments }: { breaches: AllowanceBreach[]; scenario: Scenario; movedPayments: boolean }) {
+  const parts = scenario.parts.filter((p) => p.amount > 0);
+  const name = (i: number) => parts[i]?.name || `Part ${i + 1}`;
+  const years = new Set(breaches.map((b) => b.year)).size;
+  const shown = breaches.slice(0, SHOWN_BREACHES);
+
+  return (
+    <div className="allowance-warning" role="status">
+      <p>
+        <strong>
+          Over the overpayment allowance in {years} {years === 1 ? "year" : "years"}.
+        </strong>{" "}
+        Your lender may charge an early repayment charge on the extra.
+      </p>
+      <ul>
+        {shown.map((b) => (
+          <li key={`${b.year}-${b.part}`}>
+            <strong>{b.year}:</strong>{" "}
+            {b.part === null
+              ? `${money(b.overpaid)} overpaid, ${money(b.over)} more than the ${money(b.allowance)} allowance.`
+              : `${money(b.overpaid)} overpaid on ${name(b.part)}, ${money(b.over)} more than its ${money(b.allowance)} allowance.`}
+          </li>
+        ))}
+      </ul>
+      {breaches.length > SHOWN_BREACHES && <p>And {breaches.length - SHOWN_BREACHES} more like these in later years.</p>}
+      {movedPayments && (
+        <p className="allowance-note">This includes payments moved from parts already paid off, which lenders count as overpayments.</p>
       )}
     </div>
   );

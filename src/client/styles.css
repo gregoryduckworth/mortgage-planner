@@ -241,9 +241,23 @@ body {
   clip-path: inset(0 0 0 1px);
 }
 
+/*
+ * Each card takes six rows of the strip (name, lead, date, sub, two rows of figures) through
+ * subgrid, so the same row lines up across cards side by side even when one wraps a line.
+ */
 .outcome {
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  row-gap: 0;
+  column-gap: 20px;
   padding: 4px 24px 16px;
   border-left: 1px solid var(--rule);
+}
+
+.outcome > :not(.figures) {
+  grid-column: 1 / -1;
 }
 
 .outcome-name {
@@ -286,20 +300,18 @@ body {
   color: var(--ink-2);
 }
 
+/* Stretched to its row, so its rule sits at the same height in every card. */
 .outcome-sub {
-  margin: 6px 0 16px;
+  margin: 6px 0 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--rule);
   color: var(--ink-2);
   font-size: 0.875rem;
-  max-width: 34ch;
 }
 
+/* The figures sit straight in the card's grid, two to a row, so each row can line up across cards. */
 .figures {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px 20px;
-  margin: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
+  display: contents;
 }
 
 .figures div {
@@ -307,6 +319,11 @@ body {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  padding-top: 12px;
+}
+
+.figures div:nth-child(n + 3) {
+  padding-top: 14px;
 }
 
 .figures dt {
@@ -351,6 +368,7 @@ body {
   margin-bottom: 8px;
 }
 
+/* The legend takes its own line under the title and controls. */
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -359,7 +377,12 @@ body {
   padding: 0;
   list-style: none;
   font-size: 0.875rem;
-  flex: 1;
+  order: 1;
+  flex-basis: 100%;
+}
+
+.chart-head .section-title {
+  margin-right: auto;
 }
 
 .legend li {
@@ -509,17 +532,13 @@ body {
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.1fr);
 }
 
-.part-fields > .field:first-child {
-  grid-column: 1 / -1;
-}
-
 /* Narrow phones: the amount gets its own row so large balances aren't cut off */
 @media (max-width: 480px) {
   .part-fields {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .part-fields > .field:nth-child(2) {
+  .part-fields > .field:first-child {
     grid-column: 1 / -1;
   }
 }
@@ -583,41 +602,10 @@ body {
   padding-left: 0;
 }
 
-/* A label with an info toggle beside it */
-
-.field-label-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.info-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--accent);
-  font: inherit;
-  font-size: 0.8125rem;
-  cursor: pointer;
-}
-
-.info-button svg {
-  flex: none;
-  position: relative;
-  top: 2px;
-}
-
-.info-button:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
+/* Worked figures for a setting, shown under its options */
 
 .info-panel {
-  margin-top: 4px;
+  margin-top: 8px;
   padding: 12px 14px;
   border-left: 3px solid var(--accent);
   border-radius: 0 6px 6px 0;
@@ -699,6 +687,51 @@ select.field-input {
 .part {
   padding: 12px 0 8px;
   border-bottom: 1px dashed var(--rule);
+}
+
+/* The part's name is its heading, edited in place; a box shows on hover and focus. */
+.part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.part-name {
+  flex: 1;
+  min-width: 0;
+  margin-left: -9px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.part-name:hover {
+  border-color: var(--rule);
+}
+
+.part-name:focus {
+  border-color: var(--accent);
+  background: var(--page);
+}
+
+.part-name::placeholder {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.link-button.link-quiet {
+  color: var(--ink-2);
+}
+
+.link-button.link-quiet:hover {
+  color: var(--danger);
 }
 
 .part-payment {
@@ -787,8 +820,9 @@ select.field-input {
   align-items: end;
 }
 
+/* The years only need four digits; the amount and month share the rest, so "September" fits. */
 .overpayment-yearly {
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 0.8fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) 64px 64px;
 }
 
 /* Monthly: the amount on its own line, then From and To side by side */
@@ -1062,4 +1096,152 @@ select.field-input {
   .year-table {
     padding: 16px;
   }
+}
+
+/* Early repayment charges and the overpayment allowance */
+
+.part-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.allowance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.allowance-hint {
+  font-size: 0.8125rem;
+  margin: 0 0 4px;
+}
+
+.allowance-row .field-narrow {
+  flex: 0 0 88px;
+}
+
+.allowance-text {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.allowance-warning {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--danger);
+  background: var(--page);
+  font-size: 0.875rem;
+}
+
+.allowance-warning p,
+.allowance-warning ul {
+  margin: 0 0 6px;
+}
+
+.allowance-warning ul {
+  padding-left: 18px;
+}
+
+.allowance-warning > :last-child {
+  margin-bottom: 0;
+}
+
+.allowance-note {
+  color: var(--ink-2);
+}
+
+/* Options shown all at once, each with a line on what it does */
+
+.choice-list {
+  display: grid;
+  gap: 6px;
+}
+
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--page);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--page));
+}
+
+.choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choice input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.choice-text {
+  display: grid;
+  gap: 2px;
+}
+
+.choice-label {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.choice-description {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+/* Chart view switch */
+
+.segmented-small .segment span {
+  padding: 2px 10px;
+  font-size: 0.8125rem;
+}
+
+.chart-note {
+  margin: -4px 0 4px;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.legend li.legend-reference::before {
+  background: repeating-linear-gradient(90deg, var(--swatch) 0 4px, transparent 4px 7px);
+}
+
+/* Year table: cleared parts, and overpayments over the allowance */
+
+.data-table .col-cleared {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.over-allowance {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.over-allowance::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: middle;
+}
+
+.table-key {
+  margin: 6px 0 0;
 }

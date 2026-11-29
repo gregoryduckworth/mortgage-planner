@@ -11,6 +11,11 @@ export interface MonthRow {
   overpayment: number;
   closing: number;
   partBalances: number[];
+  /**
+   * What each part received beyond its own monthly payment: overpayments, and with "redirect" the
+   * payments moved from parts already paid off. Lenders count both against an overpayment allowance.
+   */
+  partOverpaid: number[];
 }
 
 export interface YearRow {
@@ -46,24 +51,42 @@ export function monthlyPayment(balance: number, annualRate: number, months: numb
 }
 
 /**
- * Spread `amount` over the parts' balances: highest current rate first (ties keep part order),
- * or in proportion to each balance. Never takes a part below zero; returns what each part receives.
+ * Spread `amount` over the parts in proportion to `weights`. A part never goes below zero: what it
+ * can't take is shared between the others. Rounding pennies go to the part with the largest weight.
  */
-function allocate(amount: number, balances: number[], rates: number[], strategy: Scenario["allocation"]): number[] {
+function proportional(amount: number, balances: number[], weights: number[]): number[] {
   const applied = balances.map(() => 0);
-  const total = balances.reduce((sum, b) => sum + b, 0);
-  if (amount <= 0 || total <= 0) return applied;
+  let open = balances.map((_, i) => i).filter((i) => (balances[i] ?? 0) > 0 && (weights[i] ?? 0) > 0);
+  let left = round2(amount);
+  while (left > 0 && open.length > 0) {
+    const total = open.reduce((sum, i) => sum + (weights[i] ?? 0), 0);
+    const shares = new Map(open.map((i) => [i, round2((left * (weights[i] ?? 0)) / total)]));
+    const largest = open.reduce((best, i) => ((weights[i] ?? 0) > (weights[best] ?? 0) ? i : best));
+    shares.set(largest, round2((shares.get(largest) ?? 0) + left - [...shares.values()].reduce((sum, x) => sum + x, 0)));
+    for (const i of open) applied[i] = round2((applied[i] ?? 0) + Math.min(shares.get(i) ?? 0, round2((balances[i] ?? 0) - (applied[i] ?? 0))));
+    left = round2(amount - applied.reduce((sum, x) => sum + x, 0));
+    open = open.filter((i) => (applied[i] ?? 0) < (balances[i] ?? 0));
+  }
+  return applied;
+}
 
-  if (strategy === "by-balance") {
-    if (amount >= total) return balances.slice();
-    const shares = balances.map((b) => round2((amount * b) / total));
-    // Rounding each share can leave the total a penny or two out; settle it on the largest balance.
-    const largest = balances.reduce((best, b, i) => (b > (balances[best] ?? 0) ? i : best), 0);
-    const difference = round2(amount - shares.reduce((sum, x) => sum + x, 0));
-    shares[largest] = Math.min(balances[largest] ?? 0, Math.max(0, round2((shares[largest] ?? 0) + difference)));
-    return shares;
+/**
+ * Spread `amount` over the parts still owing: highest current rate first (ties keep part order),
+ * or in proportion to each part's balance or monthly payment. Never takes a part below zero;
+ * returns what each part receives.
+ */
+function allocate(amount: number, balances: number[], rates: number[], payments: number[], strategy: Scenario["allocation"]): number[] {
+  const total = balances.reduce((sum, b) => sum + b, 0);
+  if (amount <= 0 || total <= 0) return balances.map(() => 0);
+  if (amount >= total) return balances.slice();
+  if (strategy === "by-balance") return proportional(amount, balances, balances);
+  if (strategy === "by-payment") {
+    const weights = balances.map((b, i) => (b > 0 ? (payments[i] ?? 0) : 0));
+    // Parts whose payments are all zero (say, a 0% part with nothing due) fall back to balances.
+    return proportional(amount, balances, weights.some((w) => w > 0) ? weights : balances);
   }
 
+  const applied = balances.map(() => 0);
   const order = balances.map((_, i) => i).sort((a, b) => (rates[b] ?? 0) - (rates[a] ?? 0) || a - b);
   let left = amount;
   for (const i of order) {
@@ -145,14 +168,15 @@ export function simulate(scenario: Scenario): SimulationResult {
     let remaining = owed.map((o, i) => o - (paid[i] ?? 0));
 
     let redirected = 0;
+    let extra = balances.map(() => 0);
     if (scenario.whenPartClears === "redirect") {
       const spare = budget - paid.reduce((s, p) => s + p, 0);
-      const extra = allocate(round2(spare), remaining, rates, scenario.allocation);
+      extra = allocate(round2(spare), remaining, rates, payments, scenario.allocation);
       remaining = remaining.map((r, i) => r - (extra[i] ?? 0));
       redirected = extra.reduce((s, e) => s + e, 0);
     }
 
-    const applied = allocate(overpaymentFor(scenario, year, month), remaining, rates, scenario.allocation);
+    const applied = allocate(overpaymentFor(scenario, year, month), remaining, rates, payments, scenario.allocation);
     remaining.forEach((r, i) => {
       balances[i] = Math.max(0, round2(r - (applied[i] ?? 0)));
     });
@@ -166,6 +190,7 @@ export function simulate(scenario: Scenario): SimulationResult {
       overpayment: round2(applied.reduce((s, a) => s + a, 0)),
       closing: round2(balances.reduce((s, b) => s + b, 0)),
       partBalances: balances.slice(),
+      partOverpaid: applied.map((a, i) => round2(a + (extra[i] ?? 0))),
     });
 
     if (balances.every((b) => b <= 0)) {
@@ -187,7 +212,7 @@ export function simulate(scenario: Scenario): SimulationResult {
 
 function toYears(months: MonthRow[]): YearRow[] {
   const years = new Map<number, YearRow>();
-  for (const m of months) {
+  for (const { partOverpaid: _, month: __, ...m } of months) {
     const row = years.get(m.year);
     if (!row) {
       years.set(m.year, { ...m, partBalances: m.partBalances.slice() });

@@ -8,6 +8,16 @@ const poundsAndPence = new Intl.NumberFormat("en-GB", {
 
 export const money = (value: number, pence = false): string => (pence ? poundsAndPence : pounds).format(value);
 
+/**
+ * How an amount compares with another, e.g. "£3,293 less", or null when they're the same to the
+ * nearest pound (or penny, with `pence`). `suffix` follows the amount, e.g. " a month".
+ */
+export function difference(value: number, reference: number, pence = false, suffix = ""): string | null {
+  const gap = Math.abs(value - reference);
+  if (gap < (pence ? 0.005 : 0.5)) return null;
+  return `${money(gap, pence)} ${value < reference ? "less" : "more"}${suffix}`;
+}
+
 export const monthYear = (date: { year: number; month: number }, month: "long" | "short" = "long"): string =>
   new Date(date.year, date.month - 1, 1).toLocaleDateString("en-GB", { month, year: "numeric" });
 

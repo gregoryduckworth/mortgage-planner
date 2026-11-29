@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { allowanceBreaches } from "../src/shared/allowance.js";
+import type { Overpayment, Part, Scenario } from "../src/shared/schema.js";
+import { simulate } from "../src/shared/simulate.js";
+
+function part(overrides: Partial<Part> & Pick<Part, "amount">): Part {
+  return { id: crypto.randomUUID(), name: "Part", annualRate: 0, termYears: 25, rateChanges: [], ...overrides };
+}
+
+function overpayment(overrides: Partial<Overpayment> = {}): Overpayment {
+  return { id: crypto.randomUUID(), frequency: "one-off", amount: 12_000, fromMonth: 3, fromYear: 2026, toMonth: 3, toYear: 2026, ...overrides };
+}
+
+function scenario(overrides: Partial<Scenario> = {}): Scenario {
+  return {
+    id: "s",
+    name: "Scenario",
+    colorSlot: 0,
+    startYear: 2026,
+    startMonth: 1,
+    parts: [],
+    overpayments: [],
+    allocation: "highest-rate-first",
+    whenPartClears: "redirect",
+    ...overrides,
+  };
+}
+
+const charged = (untilMonth = 12, untilYear = 2030) => ({ earlyRepaymentCharge: { untilMonth, untilYear } });
+const breachesOf = (s: Scenario) => allowanceBreaches(s, simulate(s));
+
+describe("allowanceBreaches", () => {
+  it("reports a year that overpays more than 10% of a part's 1 January balance", () => {
+    const s = scenario({ parts: [part({ name: "A", amount: 100_000, ...charged() })], overpayments: [overpayment({ amount: 12_000 })] });
+
+    expect(breachesOf(s)).toEqual([{ year: 2026, part: 0, owedAtStart: 100_000, allowance: 10_000, overpaid: 12_000, over: 2_000 }]);
+  });
+
+  it("reports nothing when the overpayment is within the allowance", () => {
+    const s = scenario({ parts: [part({ amount: 100_000, ...charged() })], overpayments: [overpayment({ amount: 10_000 })] });
+
+    expect(breachesOf(s)).toEqual([]);
+  });
+
+  it("ignores overpayments made after the charge ends", () => {
+    const s = scenario({ parts: [part({ amount: 100_000, ...charged(2, 2026) })], overpayments: [overpayment({ fromMonth: 3 })] });
+
+    expect(breachesOf(s)).toEqual([]);
+  });
+
+  it("reports nothing when no part has an early repayment charge", () => {
+    const s = scenario({ parts: [part({ amount: 100_000 })], overpayments: [overpayment({ amount: 50_000 })] });
+
+    expect(breachesOf(s)).toEqual([]);
+  });
+
+  it("uses the balance on 1 January, after the payments made the year before", () => {
+    // From November 2026 at 0%, two £333.33 payments leave £99,333.34 owed on 1 January 2027.
+    const s = scenario({
+      startYear: 2026,
+      startMonth: 11,
+      parts: [part({ amount: 100_000, ...charged() })],
+      overpayments: [overpayment({ amount: 10_000, fromMonth: 3, fromYear: 2027 })],
+    });
+
+    expect(breachesOf(s)).toMatchObject([{ year: 2027, owedAtStart: 99_333.34, allowance: 9_933.33, over: 66.67 }]);
+  });
+
+  it("uses the starting balance in a mortgage's first, part year", () => {
+    const s = scenario({
+      startMonth: 11,
+      parts: [part({ amount: 100_000, ...charged() })],
+      overpayments: [overpayment({ amount: 10_500, fromMonth: 12 })],
+    });
+
+    expect(breachesOf(s)).toMatchObject([{ year: 2026, owedAtStart: 100_000, over: 500 }]);
+  });
+
+  it.each([
+    // £9,000 all goes to A (equal rates keep part order): over A's £5,000, within 10% of £100,000.
+    { basis: "per-part" as const, expected: [{ year: 2026, part: 0, allowance: 5_000, overpaid: 9_000, over: 4_000 }] },
+    { basis: "whole" as const, expected: [] },
+  ])("counts the allowance for $basis", ({ basis, expected }) => {
+    const s = scenario({
+      parts: [part({ name: "A", amount: 50_000, ...charged() }), part({ name: "B", amount: 50_000 })],
+      overpayments: [overpayment({ amount: 9_000 })],
+      overpaymentAllowance: { share: 0.1, basis },
+    });
+
+    expect(breachesOf(s)).toMatchObject(expected);
+  });
+
+  it("uses the scenario's own allowance share", () => {
+    const s = scenario({
+      parts: [part({ amount: 100_000, ...charged() })],
+      overpayments: [overpayment({ amount: 12_000 })],
+      overpaymentAllowance: { share: 0.2, basis: "per-part" },
+    });
+
+    expect(breachesOf(s)).toEqual([]);
+  });
+
+  it.each([
+    // At 0%: A clears after 12 months; B then gets A's £100 a month on top of its own £75, £1,200
+    // in 2027, over 10% of the £8,100 B owes on 1 January 2027.
+    { whenPartClears: "redirect" as const, expected: [{ year: 2027, part: 1, allowance: 810, overpaid: 1_200, over: 390 }] },
+    { whenPartClears: "stop" as const, expected: [] },
+  ])("counts a paid-off part's payment as an overpayment when it's moved ($whenPartClears)", ({ whenPartClears, expected }) => {
+    const s = scenario({
+      whenPartClears,
+      parts: [part({ name: "A", amount: 1_200, termYears: 1 }), part({ name: "B", amount: 9_000, termYears: 10, ...charged(12, 2027) })],
+    });
+
+    expect(breachesOf(s)).toMatchObject(expected);
+  });
+});

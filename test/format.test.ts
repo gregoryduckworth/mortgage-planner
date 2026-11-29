@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duration, monthsBetween, parseNumberInput } from "../src/client/format.js";
+import { difference, duration, monthsBetween, parseNumberInput } from "../src/client/format.js";
 
 describe("parseNumberInput", () => {
   it.each([
@@ -46,5 +46,17 @@ describe("duration", () => {
     { months: -14, expected: "1 year, 2 months" },
   ])("describes $months months as '$expected'", ({ months, expected }) => {
     expect(duration(months)).toBe(expected);
+  });
+});
+
+describe("difference", () => {
+  it.each([
+    { value: 133_312, reference: 136_605, pence: false, suffix: "", expected: "£3,293 less" },
+    { value: 140_000, reference: 136_605, pence: false, suffix: "", expected: "£3,395 more" },
+    { value: 136_605.4, reference: 136_605, pence: false, suffix: "", expected: null },
+    { value: 1_934.27, reference: 1_934.27, pence: true, suffix: " a month", expected: null },
+    { value: 2_054.27, reference: 1_934.27, pence: true, suffix: " a month", expected: "£120.00 more a month" },
+  ])("describes $value against $reference as $expected", ({ value, reference, pence, suffix, expected }) => {
+    expect(difference(value, reference, pence, suffix)).toBe(expected);
   });
 });

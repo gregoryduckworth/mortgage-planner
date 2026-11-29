@@ -245,7 +245,8 @@ export interface PartClearing {
   paymentAfter: number;
 }
 
-function rateAt(part: Part, monthIndex: number): number {
+/** A part's interest rate for the payment `monthIndex` months after the first (0 = the first). */
+export function rateAt(part: Part, monthIndex: number): number {
   const changes = part.rateChanges.filter((c) => c.afterMonths <= monthIndex).sort((a, b) => b.afterMonths - a.afterMonths);
   return changes[0]?.annualRate ?? part.annualRate;
 }

@@ -4,7 +4,7 @@ import { simulate, withoutOverpayments, type SimulationResult } from "../shared/
 import { BalanceChart } from "./components/BalanceChart.js";
 import { ComparisonStrip } from "./components/ComparisonStrip.js";
 import { ScenarioBar } from "./components/ScenarioBar.js";
-import { ScenarioEditor } from "./components/ScenarioEditor.js";
+import { ScenarioEditor, type EditorTab } from "./components/ScenarioEditor.js";
 import { Tour } from "./components/Tour.js";
 import { YearTable } from "./components/YearTable.js";
 import { MAX_COMPARED, toggleInComparison } from "./comparison.js";
@@ -45,6 +45,7 @@ export function App() {
   const { file, status, error, update, retry, recoveredFrom, dismissRecovered } = useScenarios();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [touring, setTouring] = useState(false);
+  const [editorTab, setEditorTab] = useState<EditorTab>("mortgage");
   const tourButton = useRef<HTMLButtonElement>(null);
   const endTour = useCallback(() => {
     setTouring(false);
@@ -127,7 +128,7 @@ export function App() {
           )}
         </div>
       </header>
-      {touring && <Tour steps={TOUR_STEPS} onClose={endTour} />}
+      {touring && <Tour steps={TOUR_STEPS} onClose={endTour} onShowTab={setEditorTab} />}
 
       {recoveredFrom && (
         <p className="notice notice-error notice-action" role="alert">
@@ -175,6 +176,8 @@ export function App() {
             <ScenarioEditor
               key={active.id}
               scenario={active}
+              tab={editorTab}
+              onTabChange={setEditorTab}
               onChange={change}
               onDuplicate={() => duplicate(active)}
               onDelete={() => remove(active.id)}

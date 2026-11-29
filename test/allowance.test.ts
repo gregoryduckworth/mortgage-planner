@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowanceBreaches } from "../src/shared/allowance.js";
+import { allowanceBreaches, chargeRateAt, chargeYears } from "../src/shared/allowance.js";
 import type { Overpayment, Part, Scenario } from "../src/shared/schema.js";
 import { simulate } from "../src/shared/simulate.js";
 
@@ -33,7 +33,18 @@ describe("allowanceBreaches", () => {
   it("reports a year that overpays more than 10% of a part's 1 January balance", () => {
     const s = scenario({ parts: [part({ name: "A", amount: 100_000, ...charged() })], overpayments: [overpayment({ amount: 12_000 })] });
 
-    expect(breachesOf(s)).toEqual([{ year: 2026, part: 0, owedAtStart: 100_000, allowance: 10_000, overpaid: 12_000, over: 2_000 }]);
+    expect(breachesOf(s)).toEqual([
+      {
+        year: 2026,
+        part: 0,
+        owedAtStart: 100_000,
+        allowance: 10_000,
+        overpaid: 12_000,
+        over: 2_000,
+        charge: null,
+        pieces: [{ year: 2026, month: 3, part: 0, amount: 2_000, rate: null }],
+      },
+    ]);
   });
 
   it("reports nothing when the overpayment is within the allowance", () => {
@@ -112,5 +123,73 @@ describe("allowanceBreaches", () => {
     });
 
     expect(breachesOf(s)).toMatchObject(expected);
+  });
+});
+
+describe("early repayment charge rates", () => {
+  const erc = { untilMonth: 12, untilYear: 2028, rates: [0.05, 0.04, 0.03] };
+
+  it("counts each year back from when the charge ends", () => {
+    expect(chargeYears(erc)).toEqual([
+      { rate: 0.05, untilMonth: 12, untilYear: 2026 },
+      { rate: 0.04, untilMonth: 12, untilYear: 2027 },
+      { rate: 0.03, untilMonth: 12, untilYear: 2028 },
+    ]);
+  });
+
+  it.each([
+    { year: 2026, month: 12, expected: 0.05 }, // the last month of the first year
+    { year: 2027, month: 1, expected: 0.04 }, // the first month of the second
+    { year: 2028, month: 12, expected: 0.03 }, // the last month with a charge
+    { year: 2029, month: 1, expected: null }, // after the charge ends
+    { year: 2020, month: 6, expected: 0.05 }, // before the years given: the first year's rate
+  ])("charges $expected in $month/$year", ({ year, month, expected }) => {
+    expect(chargeRateAt(erc, year, month)).toBe(expected);
+  });
+
+  it("uses a single rate throughout", () => {
+    expect(chargeRateAt({ untilMonth: 12, untilYear: 2028, rates: [0.02] }, 2025, 3)).toBe(0.02);
+  });
+
+  it("has no rate when none is set", () => {
+    expect(chargeRateAt({ untilMonth: 12, untilYear: 2028 }, 2026, 3)).toBeNull();
+  });
+});
+
+describe("allowanceBreaches, the estimated charge", () => {
+  it("charges the rate on what's over the allowance", () => {
+    const s = scenario({
+      parts: [part({ amount: 100_000, earlyRepaymentCharge: { untilMonth: 12, untilYear: 2030, rates: [0.05] } })],
+      overpayments: [overpayment({ amount: 12_000 })],
+    });
+
+    expect(breachesOf(s)).toMatchObject([{ over: 2_000, charge: 100 }]);
+  });
+
+  it("charges the rate for the month the allowance is passed", () => {
+    // The charge's second (3%) year runs July 2026 to June 2027. £8,000 in March is within the
+    // £10,000 allowance; £2,000 of September's £4,000 goes over it, at 3%.
+    const s = scenario({
+      parts: [part({ amount: 100_000, earlyRepaymentCharge: { untilMonth: 6, untilYear: 2027, rates: [0.05, 0.03] } })],
+      overpayments: [overpayment({ amount: 8_000, fromMonth: 3 }), overpayment({ amount: 4_000, fromMonth: 9 })],
+    });
+
+    expect(breachesOf(s)).toMatchObject([{ over: 2_000, charge: 60 }]);
+  });
+
+  it("shares what's over between parts at their own rates, counted for the whole mortgage", () => {
+    // At 0% and equal balances, £12,000 split by balance is £6,000 each; £2,000 is over the £10,000
+    // allowance, half at A's 5% and half at B's 2%.
+    const s = scenario({
+      allocation: "by-balance",
+      parts: [
+        part({ name: "A", amount: 50_000, earlyRepaymentCharge: { untilMonth: 12, untilYear: 2030, rates: [0.05] } }),
+        part({ name: "B", amount: 50_000, earlyRepaymentCharge: { untilMonth: 12, untilYear: 2030, rates: [0.02] } }),
+      ],
+      overpayments: [overpayment({ amount: 12_000 })],
+      overpaymentAllowance: { share: 0.1, basis: "whole" },
+    });
+
+    expect(breachesOf(s)).toMatchObject([{ part: null, over: 2_000, charge: 70 }]);
   });
 });

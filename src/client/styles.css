@@ -691,22 +691,32 @@ select.field-input {
   gap: 12px;
 }
 
+/* Each part is a card: a shaded header with its name, payment and Remove, then its fields. */
 .part {
-  padding: 12px 0 8px;
-  border-bottom: 1px dashed var(--rule);
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.part-body {
+  padding: 12px 14px 10px;
 }
 
 /* The part's name is its heading, edited in place; a box shows on hover and focus. */
 .part-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 6px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 9px 9px 0 0;
+  background: var(--page);
 }
 
 .part-name {
   flex: 1;
+  width: 0;
   min-width: 0;
   margin-left: -9px;
   padding: 3px 8px;
@@ -725,7 +735,7 @@ select.field-input {
 
 .part-name:focus {
   border-color: var(--accent);
-  background: var(--page);
+  background: var(--surface);
 }
 
 .part-name::placeholder {
@@ -742,10 +752,7 @@ select.field-input {
 }
 
 .part-payment {
-  display: flex;
-  gap: 16px;
-  align-items: baseline;
-  margin: 8px 0 4px;
+  white-space: nowrap;
   font-size: 0.875rem;
   color: var(--ink-2);
 }
@@ -757,13 +764,15 @@ select.field-input {
   padding: 0;
   list-style: none;
   display: grid;
+  gap: 12px;
 }
 
+/* Each overpayment is a card, like a mortgage part: its type and Remove in a shaded header. */
 .overpayment {
-  display: grid;
-  gap: 10px;
-  padding: 12px 0;
-  border-bottom: 1px dashed var(--rule);
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
 }
 
 .overpayment-head {
@@ -771,10 +780,24 @@ select.field-input {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 9px 9px 0 0;
+  background: var(--page);
+}
+
+.overpayment-head .segmented {
+  background: var(--surface);
 }
 
 .overpayment-head .icon-button {
-  padding-bottom: 4px;
+  padding: 4px 0;
+}
+
+.overpayment-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
 }
 
 .segmented {
@@ -827,9 +850,9 @@ select.field-input {
   align-items: end;
 }
 
-/* The years only need four digits; the amount and month share the rest, so "September" fits. */
+/* Yearly: the amount and month, then From and To, two to a row so every month name fits. */
 .overpayment-yearly {
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) 64px 64px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /* Monthly: the amount on its own line, then From and To side by side */
@@ -1111,6 +1134,7 @@ select.field-input {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 20px;
+  margin-top: 8px;
 }
 
 .allowance-row {
@@ -1135,30 +1159,10 @@ select.field-input {
   color: var(--ink-2);
 }
 
-.allowance-warning {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-left: 3px solid var(--danger);
-  background: var(--page);
-  font-size: 0.875rem;
-}
 
-.allowance-warning p,
-.allowance-warning ul {
-  margin: 0 0 6px;
-}
 
-.allowance-warning ul {
-  padding-left: 18px;
-}
 
-.allowance-warning > :last-child {
-  margin-bottom: 0;
-}
 
-.allowance-note {
-  color: var(--ink-2);
-}
 
 /* Options shown all at once, each with a line on what it does */
 
@@ -1397,4 +1401,290 @@ select.field-input {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Early repayment charge rates */
+
+.charge-rates {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* One row per year of the deal: the year, its dates, then its rate, in aligned columns. */
+.charge-list {
+  justify-self: stretch;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--grid);
+}
+
+.charge-year {
+  display: grid;
+  grid-template-columns: 4.25rem minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--grid);
+}
+
+.charge-year-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.charge-year-dates {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.charge-year .charge-year-rate {
+  flex: none;
+}
+
+/* Narrow screens: the dates go under the year, so neither wraps. */
+@media (max-width: 560px) {
+  .charge-year {
+    grid-template-columns: minmax(0, 1fr) 88px;
+    grid-template-areas: "name rate" "dates rate";
+    row-gap: 0;
+  }
+
+  .charge-year-name {
+    grid-area: name;
+  }
+
+  .charge-year-dates {
+    grid-area: dates;
+    font-size: 0.8125rem;
+  }
+
+  .charge-year .charge-year-rate {
+    grid-area: rate;
+  }
+}
+
+.charge-rates .segment span {
+  white-space: nowrap;
+}
+
+.charge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+}
+
+.charge-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+
+
+/* Editor tabs: one section of the scenario at a time */
+
+.editor-tabs {
+  display: flex;
+  gap: 22px;
+  margin: 4px 0 0;
+  border-bottom: 1px solid var(--rule);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.editor-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 8px 0 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.editor-tab:hover {
+  color: var(--ink);
+}
+
+.editor-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tab-alert {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.editor-panel {
+  padding-top: 16px;
+}
+
+.editor-panel[hidden] {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .editor-tabs {
+    gap: 16px;
+  }
+
+  .editor-tab {
+    font-size: 0.875rem;
+  }
+}
+
+/* Over the allowance: a summary, a table of years, then the ways round it ranked by cost */
+
+.charge-box {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--danger);
+  border-radius: 8px;
+  background: var(--page);
+}
+
+.charge-box-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.charge-box-lead {
+  margin: 2px 0 10px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.charge-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.charge-table th,
+.charge-table td {
+  padding: 5px 0 5px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--grid);
+}
+
+.charge-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.charge-table thead th {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.charge-table-part {
+  display: block;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.charge-table .charge-table-over {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.charge-box-subtitle {
+  margin: 16px 0 6px;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.avoid-options {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each option: what to do on the first line, what it costs underneath. */
+.avoid-option {
+  display: grid;
+  gap: 1px;
+  padding: 7px 10px;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+.avoid-option.is-best {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.avoid-label {
+  font-weight: 600;
+}
+
+.avoid-cost {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.avoid-option.is-best .avoid-cost {
+  color: var(--ink);
+}
+
+.avoid-badge {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.avoid-details {
+  margin-top: 10px;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.avoid-details summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.avoid-details ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.avoid-details li + li {
+  margin-top: 4px;
+}
+
+.avoid-details strong {
+  color: var(--ink);
+}
+
+.charge-box-note {
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
 }

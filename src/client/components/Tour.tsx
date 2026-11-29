@@ -21,6 +21,8 @@ function roundedRect({ top: y, left: x, width: w, height: h }: Box): string {
 interface Props {
   steps: TourStep[];
   onClose: () => void;
+  /** Opens an editor tab, for a step whose area is on it. */
+  onShowTab?: (tab: NonNullable<TourStep["tab"]>) => void;
 }
 
 /**
@@ -28,7 +30,7 @@ interface Props {
  * highlighted area stays usable, so people can fill in their plan as they go. Steps whose area
  * isn't on the page (say, results when nothing is compared) are left out.
  */
-export function Tour({ steps, onClose }: Props) {
+export function Tour({ steps, onClose, onShowTab }: Props) {
   const [available] = useState(() => steps.filter((s) => findTarget(s.target)));
   const [index, setIndex] = useState(0);
   const step = available[index];
@@ -45,17 +47,22 @@ export function Tour({ steps, onClose }: Props) {
     if (available.length === 0) onClose();
   }, [available.length, onClose]);
 
-  // Bring each step's area into view, and move focus to the note so it's read out.
+  // Open the step's tab, then bring its area into view (once the tab is showing) and move focus to
+  // the note so it's read out.
   useEffect(() => {
     if (!step) return;
-    const target = findTarget(step.target);
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (target) {
-      const tall = target.getBoundingClientRect().height > window.innerHeight * 0.5;
-      target.scrollIntoView({ block: tall || window.innerWidth < 640 ? "start" : "center", behavior: reduceMotion ? "auto" : "smooth" });
-    }
-    noteRef.current?.focus({ preventScroll: true });
-  }, [step]);
+    if (step.tab) onShowTab?.(step.tab);
+    const frame = requestAnimationFrame(() => {
+      const target = findTarget(step.target);
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (target) {
+        const tall = target.getBoundingClientRect().height > window.innerHeight * 0.5;
+        target.scrollIntoView({ block: tall || window.innerWidth < 640 ? "start" : "center", behavior: reduceMotion ? "auto" : "smooth" });
+      }
+      noteRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [step, onShowTab]);
 
   // Follow the area as the page scrolls, resizes or changes under it.
   useEffect(() => {

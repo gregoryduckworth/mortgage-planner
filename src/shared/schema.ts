@@ -20,7 +20,18 @@ export const PartSchema = z.object({
    * The last month in which overpaying more than the yearly allowance costs an early repayment
    * charge, usually the end of a fixed or tracker deal. No charge applies if it isn't set.
    */
-  earlyRepaymentCharge: z.object({ untilMonth: Month, untilYear: z.number().int() }).optional(),
+  earlyRepaymentCharge: z
+    .object({
+      untilMonth: Month,
+      untilYear: z.number().int(),
+      /**
+       * The charge, as a share of what's overpaid beyond the allowance. One rate applies throughout;
+       * several are one for each year of the deal, first year first, counted back from the end
+       * (the last covers the 12 months up to untilMonth/untilYear). Left out when not known.
+       */
+      rates: z.array(z.number().min(0).max(1)).min(1).max(10).optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -114,6 +125,7 @@ export function parseScenarioFile(raw: unknown): ScenarioFile {
 
 export type RateChange = z.infer<typeof RateChangeSchema>;
 export type Part = z.infer<typeof PartSchema>;
+export type EarlyRepaymentCharge = NonNullable<Part["earlyRepaymentCharge"]>;
 export type Overpayment = z.infer<typeof OverpaymentSchema>;
 export type OverpaymentAllowance = z.infer<typeof OverpaymentAllowanceSchema>;
 export type Scenario = z.infer<typeof ScenarioSchema>;

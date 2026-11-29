@@ -21,14 +21,15 @@ function PartBalances({ balances, before, keys }: { balances: number[]; before: 
 }
 
 /** What was overpaid, marked when it goes over the allowance while an early repayment charge applies. */
-function Overpaid({ value, over, pence = false }: { value: number; over?: number; pence?: boolean }) {
+function Overpaid({ value, over, pence = false }: { value: number; over?: { amount: number; charge: number | null }; pence?: boolean }) {
   const text = value ? money(value, pence) : "–";
   if (!over) return <td>{text}</td>;
+  const note = `${money(over.amount)} over the overpayment allowance${over.charge !== null ? `, about ${money(over.charge)} in charges` : ""}`;
   return (
     <td>
-      <span className="over-allowance" title={`${money(over)} over the overpayment allowance`}>
+      <span className="over-allowance" title={note}>
         {text}
-        <span className="visually-hidden">, {money(over)} over the overpayment allowance</span>
+        <span className="visually-hidden">, {note}</span>
       </span>
     </td>
   );
@@ -62,10 +63,16 @@ export function YearTable({ item }: { item: Simulated }) {
     return map;
   }, [result.months, amounts]);
 
-  /** How far each year goes over the overpayment allowance, across all its parts. */
+  /** How far each year goes over the overpayment allowance, across all its parts, and the estimated charge. */
   const overByYear = useMemo(() => {
-    const map = new Map<number, number>();
-    for (const b of allowanceBreaches(scenario, result)) map.set(b.year, (map.get(b.year) ?? 0) + b.over);
+    const map = new Map<number, { amount: number; charge: number | null }>();
+    for (const b of allowanceBreaches(scenario, result)) {
+      const sofar = map.get(b.year) ?? { amount: 0, charge: 0 };
+      map.set(b.year, {
+        amount: sofar.amount + b.over,
+        charge: sofar.charge === null || b.charge === null ? null : sofar.charge + b.charge,
+      });
+    }
     return map;
   }, [scenario, result]);
 

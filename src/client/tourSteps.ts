@@ -1,6 +1,10 @@
+import type { EditorTab } from "./components/ScenarioEditor.js";
+
 export interface TourStep {
   /** The `data-tour` value of the area to highlight. Steps whose area isn't on the page are skipped. */
   target: string;
+  /** The editor tab the area is on, opened before the step is shown. */
+  tab?: EditorTab;
   title: string;
   body: string;
 }
@@ -14,26 +18,31 @@ export const TOUR_STEPS: TourStep[] = [
   },
   {
     target: "basics",
+    tab: "mortgage",
     title: "Name and first payment",
     body: "Give this scenario a name, and set the month of its first payment. Every date in the plan counts from here.",
   },
   {
     target: "part",
+    tab: "mortgage",
     title: "Your mortgage",
     body: "Enter what you owe at the first payment, the interest rate and the years left on the term. If your mortgage is split into parts on different deals, enter each one; Add part adds another.",
   },
   {
     target: "part-extras",
+    tab: "mortgage",
     title: "When a deal ends",
-    body: "Add a rate change for the rate you'll move to when a fixed or tracker deal ends. If overpaying too much before then costs a charge, add the date the charge ends, and you'll be warned in any year you go over the allowance.",
+    body: "Add a rate change for the rate you'll move to when a fixed or tracker deal ends. If overpaying too much before then costs a charge, add when the charge ends and its rate, or a rate for each year (say 5%, then 4%). You'll be warned, with the likely charge, in any year you go over the allowance.",
   },
   {
     target: "overpayments",
+    tab: "overpayments",
     title: "Overpayments",
     body: "Add any extra payments: every month, once a year, or one-off. Your results show how much sooner you're mortgage-free and how much interest you save.",
   },
   {
     target: "payment-choices",
+    tab: "settings",
     title: "How payments work",
     body: "Choose which parts your overpayments pay off, and what happens to a part's payment once it's paid off. Each option says what it does.",
   },

@@ -10,7 +10,7 @@ import { difference, duration, money, monthYear, monthsBetween } from "../format
 export function ComparisonStrip({ items }: { items: Simulated[] }) {
   const reference = items[0];
   return (
-    <section className="comparison" aria-label="Comparison">
+    <section className="comparison" aria-label="Comparison" data-tour="results">
       {items.map((item) => {
         const { scenario, result, baseline } = item;
         const start = { year: scenario.startYear, month: scenario.startMonth };

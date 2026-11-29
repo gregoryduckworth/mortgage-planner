@@ -78,7 +78,7 @@ export function YearTable({ item }: { item: Simulated }) {
     });
 
   return (
-    <section className="year-table" aria-labelledby="years-title">
+    <section className="year-table" aria-labelledby="years-title" data-tour="years">
       <h2 id="years-title" className="section-title">
         Year by year
       </h2>

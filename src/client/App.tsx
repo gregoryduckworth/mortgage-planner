@@ -1,13 +1,15 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { Scenario } from "../shared/schema.js";
 import { simulate, withoutOverpayments, type SimulationResult } from "../shared/simulate.js";
 import { BalanceChart } from "./components/BalanceChart.js";
 import { ComparisonStrip } from "./components/ComparisonStrip.js";
 import { ScenarioBar } from "./components/ScenarioBar.js";
 import { ScenarioEditor } from "./components/ScenarioEditor.js";
+import { Tour } from "./components/Tour.js";
 import { YearTable } from "./components/YearTable.js";
 import { MAX_COMPARED, toggleInComparison } from "./comparison.js";
 import { newId } from "./format.js";
+import { TOUR_STEPS } from "./tourSteps.js";
 import { useScenarios } from "./useScenarios.js";
 
 export interface Simulated {
@@ -42,6 +44,12 @@ function blankScenario(scenarios: Scenario[]): Scenario {
 export function App() {
   const { file, status, error, update, retry, recoveredFrom, dismissRecovered } = useScenarios();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [touring, setTouring] = useState(false);
+  const tourButton = useRef<HTMLButtonElement>(null);
+  const endTour = useCallback(() => {
+    setTouring(false);
+    tourButton.current?.focus();
+  }, []);
 
   const simulated = useMemo(() => {
     const map = new Map<string, Simulated>();
@@ -110,8 +118,16 @@ export function App() {
     <main className="page">
       <header className="masthead">
         <h1 className="title">Mortgage planner</h1>
-        <SaveState status={status} error={error} onRetry={retry} />
+        <div className="masthead-actions">
+          <SaveState status={status} error={error} onRetry={retry} />
+          {active && (
+            <button ref={tourButton} type="button" className="button button-quiet button-small" onClick={() => setTouring(true)}>
+              Start tour
+            </button>
+          )}
+        </div>
       </header>
+      {touring && <Tour steps={TOUR_STEPS} onClose={endTour} />}
 
       {recoveredFrom && (
         <p className="notice notice-error notice-action" role="alert">

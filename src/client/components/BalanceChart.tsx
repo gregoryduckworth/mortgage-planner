@@ -81,7 +81,7 @@ export function BalanceChart({ items }: { items: Simulated[] }) {
   for (let y = fromIndex(first).year + 1; toIndex(y, 1) <= last; y++) if (y % step === 0) yearTicks.push(toIndex(y, 1));
 
   return (
-    <section className="chart-block" aria-labelledby="chart-title">
+    <section className="chart-block" aria-labelledby="chart-title" data-tour="chart">
       <div className="chart-head">
         <h2 id="chart-title" className="section-title">
           {view === "balance" ? "Balance left to pay" : `Owed compared with ${referenceName}`}

@@ -12,6 +12,10 @@
   --danger: #a3302a;
   --focus: #2f6fd0;
 
+  /* The tour: an amber highlighter mark over a dimmed, greyed page. */
+  --tour-mark: #eea62a;
+  --tour-shade: rgb(16 28 24 / 0.62);
+
   /* Chart series: validated categorical order (dataviz reference palette). */
   --series-0: #257de0;
   --series-1: #f47230;
@@ -40,6 +44,9 @@
     --accent-ink: #10201b;
     --danger: #ef8a83;
     --focus: #8ab4ff;
+
+    --tour-mark: #f6c453;
+    --tour-shade: rgb(0 0 0 / 0.7);
 
     --series-0: #338ced;
     --series-1: #e76624;
@@ -1244,4 +1251,150 @@ select.field-input {
 
 .table-key {
   margin: 6px 0 0;
+}
+
+/* Header actions and the setup tour */
+
+.masthead-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.button-small {
+  padding: 4px 12px;
+  font-size: 0.875rem;
+}
+
+/* Leave a little room above an area the tour scrolls to. */
+[data-tour] {
+  scroll-margin: 24px;
+}
+
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+/*
+ * Everything outside the highlight is dimmed, drained of colour and slightly blurred, so the
+ * highlighted area is the only sharp, full-colour part of the page. Only the dimmed part takes
+ * clicks: the highlight is cut out of it with an even-odd clip path.
+ */
+.tour-shade {
+  position: absolute;
+  inset: 0;
+  background: var(--tour-shade);
+  backdrop-filter: saturate(0.3) blur(2px);
+  pointer-events: auto;
+}
+
+.tour-mark {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.tour-ring {
+  fill: none;
+  stroke: var(--tour-mark);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px var(--tour-mark));
+  animation: tour-ring-in 320ms ease-out;
+}
+
+/* The mark settles onto each new area once, as the step changes. */
+@keyframes tour-ring-in {
+  from {
+    stroke-width: 10;
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring {
+    animation: none;
+  }
+}
+
+.tour-progress {
+  height: 3px;
+  margin: -14px -16px 12px;
+  border-radius: 10px 10px 0 0;
+  background: var(--grid);
+  overflow: hidden;
+}
+
+.tour-progress span {
+  display: block;
+  height: 100%;
+  background: var(--tour-mark);
+}
+
+.tour-note {
+  position: absolute;
+  width: min(360px, calc(100vw - 24px));
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.22);
+  pointer-events: auto;
+}
+
+.tour-note:focus {
+  outline: none;
+}
+
+.tour-note:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* On a phone the note runs along the bottom of the screen. */
+@media (max-width: 639px) {
+  .tour-note-docked {
+    width: auto;
+    right: 12px;
+  }
+}
+
+.tour-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.tour-count {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.tour-head .link-button.link-quiet:hover {
+  color: var(--ink);
+}
+
+.tour-title {
+  margin: 4px 0 6px;
+  font-family: var(--serif);
+  font-size: 1.375rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.tour-body {
+  margin: 0 0 14px;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+
+.tour-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

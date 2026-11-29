@@ -153,12 +153,12 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
     <section className="editor" aria-labelledby="editor-title">
       <div className="editor-head">
         <h2 id="editor-title" className="section-title">Edit scenario</h2>
-        <button type="button" className="button button-quiet" onClick={onDuplicate}>
+        <button type="button" className="button button-quiet" onClick={onDuplicate} data-tour="duplicate">
           Duplicate
         </button>
       </div>
 
-      <div className="field-row">
+      <div className="field-row" data-tour="basics">
         <label className="field field-wide">
           <span className="field-label">Name</span>
           <input className="field-input" value={scenario.name} onChange={(e) => set("name", e.target.value)} />
@@ -174,10 +174,11 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
       <h3 className="group-title">Mortgage parts</h3>
       {scenario.parts.length === 0 && <p className="hint">Add a part to give this scenario something to repay.</p>}
       <ol className="parts">
-        {scenario.parts.map((part) => (
+        {scenario.parts.map((part, i) => (
           <PartRow
             key={part.id}
             part={part}
+            inTour={i === 0}
             startMonth={scenario.startMonth}
             startYear={scenario.startYear}
             canRemove={scenario.parts.length > 1}
@@ -190,74 +191,78 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
         Add part
       </button>
 
-      <h3 className="group-title">Overpayments</h3>
-      {scenario.overpayments.length === 0 && <p className="hint">No overpayments. Add one to see how much sooner you'd be mortgage-free.</p>}
-      <ul className="overpayments">
-        {scenario.overpayments.map((o) => (
-          <OverpaymentRow
-            key={o.id}
-            overpayment={o}
-            onChange={(next) => setOverpayment(o.id, next)}
-            onRemove={() => set("overpayments", scenario.overpayments.filter((x) => x.id !== o.id))}
-          />
-        ))}
-      </ul>
-      {breaches.length > 0 && <AllowanceWarning breaches={breaches} scenario={scenario} movedPayments={movedPayments} />}
-      <button type="button" className="button" onClick={addOverpayment}>
-        Add overpayment
-      </button>
-
-      <h3 className="group-title">How payments work</h3>
-      <div className="choices">
-        <ChoiceList
-          name={`allocation-${scenario.id}`}
-          label="Overpayments pay off"
-          value={scenario.allocation}
-          options={ALLOCATION_OPTIONS}
-          onChange={(v) => set("allocation", v)}
-        />
-        <div className="field">
-          <ChoiceList
-            name={`clears-${scenario.id}`}
-            label="When a part is paid off"
-            value={scenario.whenPartClears}
-            options={CLEARING_OPTIONS}
-            onChange={(v) => set("whenPartClears", v)}
-          />
-          <ClearingInfo scenario={scenario} />
-        </div>
-        {hasCharge && (
-          <div className="field" role="group" aria-labelledby={`allowance-${scenario.id}`}>
-            <span id={`allowance-${scenario.id}`} className="field-label">
-              Yearly overpayment allowance
-            </span>
-            <p className="hint allowance-hint">
-              While a part has an early repayment charge, usually until its fixed or tracker deal ends, you can overpay up to this
-              share of what you owe on 1 January each year without a charge. Overpay more and the charge is taken on the extra.
-              Your mortgage offer gives the figure.
-            </p>
-            <div className="allowance-row">
-              <NumberField
-                label="Allowance"
-                hideLabel
-                suffix="%"
-                scale={100}
-                max={100}
-                value={allowance.share}
-                onChange={(v) => setAllowance({ share: v })}
-                className="field-narrow"
-              />
-              <span className="allowance-text">of what's owed on 1 January</span>
-            </div>
-            <ChoiceList
-              name={`allowance-basis-${scenario.id}`}
-              label="Counted for"
-              value={allowance.basis}
-              options={allowanceBasisOptions(allowance.share)}
-              onChange={(v) => setAllowance({ basis: v })}
+      <div data-tour="overpayments">
+        <h3 className="group-title">Overpayments</h3>
+        {scenario.overpayments.length === 0 && <p className="hint">No overpayments. Add one to see how much sooner you'd be mortgage-free.</p>}
+        <ul className="overpayments">
+          {scenario.overpayments.map((o) => (
+            <OverpaymentRow
+              key={o.id}
+              overpayment={o}
+              onChange={(next) => setOverpayment(o.id, next)}
+              onRemove={() => set("overpayments", scenario.overpayments.filter((x) => x.id !== o.id))}
             />
+          ))}
+        </ul>
+        {breaches.length > 0 && <AllowanceWarning breaches={breaches} scenario={scenario} movedPayments={movedPayments} />}
+        <button type="button" className="button" onClick={addOverpayment}>
+          Add overpayment
+        </button>
+      </div>
+
+      <div data-tour="payment-choices">
+        <h3 className="group-title">How payments work</h3>
+        <div className="choices">
+          <ChoiceList
+            name={`allocation-${scenario.id}`}
+            label="Overpayments pay off"
+            value={scenario.allocation}
+            options={ALLOCATION_OPTIONS}
+            onChange={(v) => set("allocation", v)}
+          />
+          <div className="field">
+            <ChoiceList
+              name={`clears-${scenario.id}`}
+              label="When a part is paid off"
+              value={scenario.whenPartClears}
+              options={CLEARING_OPTIONS}
+              onChange={(v) => set("whenPartClears", v)}
+            />
+            <ClearingInfo scenario={scenario} />
           </div>
-        )}
+          {hasCharge && (
+            <div className="field" role="group" aria-labelledby={`allowance-${scenario.id}`}>
+              <span id={`allowance-${scenario.id}`} className="field-label">
+                Yearly overpayment allowance
+              </span>
+              <p className="hint allowance-hint">
+                While a part has an early repayment charge, usually until its fixed or tracker deal ends, you can overpay up to this
+                share of what you owe on 1 January each year without a charge. Overpay more and the charge is taken on the extra.
+                Your mortgage offer gives the figure.
+              </p>
+              <div className="allowance-row">
+                <NumberField
+                  label="Allowance"
+                  hideLabel
+                  suffix="%"
+                  scale={100}
+                  max={100}
+                  value={allowance.share}
+                  onChange={(v) => setAllowance({ share: v })}
+                  className="field-narrow"
+                />
+                <span className="allowance-text">of what's owed on 1 January</span>
+              </div>
+              <ChoiceList
+                name={`allowance-basis-${scenario.id}`}
+                label="Counted for"
+                value={allowance.basis}
+                options={allowanceBasisOptions(allowance.share)}
+                onChange={(v) => setAllowance({ basis: v })}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="danger-zone">
@@ -283,6 +288,8 @@ export function ScenarioEditor({ scenario, onChange, onDuplicate, onDelete }: Pr
 
 interface PartRowProps {
   part: Part;
+  /** The part the setup tour points at. */
+  inTour?: boolean;
   startMonth: number;
   startYear: number;
   canRemove: boolean;
@@ -290,7 +297,7 @@ interface PartRowProps {
   onRemove: () => void;
 }
 
-function PartRow({ part, startMonth, startYear, canRemove, onChange, onRemove }: PartRowProps) {
+function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onChange, onRemove }: PartRowProps) {
   const termMonths = part.termYears * 12;
   const erc = part.earlyRepaymentCharge;
   /** Charges usually last until the deal ends: the month before the first rate change, or five years in. */
@@ -304,7 +311,7 @@ function PartRow({ part, startMonth, startYear, canRemove, onChange, onRemove }:
     onChange({ rateChanges: part.rateChanges.map((c) => (c.id === id ? { ...c, ...next } : c)) });
 
   return (
-    <li className="part">
+    <li className="part" data-tour={inTour ? "part" : undefined}>
       <div className="part-head">
         <input
           className="part-name"
@@ -370,7 +377,7 @@ function PartRow({ part, startMonth, startYear, canRemove, onChange, onRemove }:
           </div>
         </div>
       )}
-      <div className="part-actions">
+      <div className="part-actions" data-tour={inTour ? "part-extras" : undefined}>
         <button
           type="button"
           className="link-button"

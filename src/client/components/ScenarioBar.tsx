@@ -14,7 +14,7 @@ interface Props {
 export function ScenarioBar({ scenarios, activeId, compared, maxCompared, onSelect, onToggleCompared, onAdd }: Props) {
   const full = compared.length >= maxCompared;
   return (
-    <nav className="scenario-bar" aria-label="Scenarios">
+    <nav className="scenario-bar" aria-label="Scenarios" data-tour="scenarios">
       <ul>
         {scenarios.map((s) => {
           const isCompared = compared.includes(s.id);

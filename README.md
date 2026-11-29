@@ -15,8 +15,13 @@ It runs on your own machine or home server. Your figures are saved to a JSON fil
 - **Overpayments.** Each overpayment is monthly, yearly in a month you choose, or a one-off. Choose whether they pay off the highest-rate part first, or every part in proportion to its balance or to its monthly payment (how some lenders split an overpayment you don't direct).
 - **Overpayment allowance.** Give a part an early repayment charge, usually until its fixed deal ends, and you're warned in any year your overpayments go over the allowance: 10% of what's owed on 1 January by default, counted for each part or the whole mortgage.
 - **When a part is paid off.** Either move its payment to the other parts, keeping your monthly total the same, or let the payment stop. Each option says what it does, and the figures below show when each part is paid off in your plan.
+- **A guided tour.** Start tour, at the top of the page, walks through setting up a plan in ten steps, from your mortgage's parts to comparing a what-if. Each step dims and greys out the rest of the page and marks one area in amber, with a note on what to do there. The marked area stays usable, so you can fill in your figures as you go. Back and Next (or the arrow keys) move between steps, and Escape ends the tour.
 - **Results that update as you type.** On a wide screen the results stay in view beside the editor, so each change shows its effect straight away.
 - **Year by year, then month by month.** Click a year in the table to see every monthly payment in it. Each part shows "Paid off" when it's cleared, and years that go over the overpayment allowance are marked.
+
+| The tour marks one area at a time | The Difference view, compared with the first plan |
+| --- | --- |
+| ![The tour on its third step: the first mortgage part marked in amber and usable, the rest of the page dimmed and blurred, and a note below saying what to enter](docs/screenshots/tour.png) | ![The chart's Difference view: how much less a plan overpaying £750 a month owes than the current plan, month by month, until both are paid off](docs/screenshots/difference.png) |
 
 | Each year opens up to show its monthly payments | The settings explained with your own figures |
 | --- | --- |
@@ -34,7 +39,7 @@ It works on a phone, and follows your system's light or dark setting.
 docker compose up -d --build     # http://localhost:3000
 ```
 
-One Node container serves the app and a small API. Scenarios are saved to `scenarios.json` in the `mortgage-data` volume. On first run you get an example mortgage to edit or replace.
+One Node container serves the app and a small API. Scenarios are saved to `scenarios.json` in the `mortgage-data` volume. On first run you get an example mortgage to edit or replace; Start tour walks you through putting in your own.
 
 To put it behind Traefik instead of publishing a port, drop `ports` and add your usual router labels pointing at port 3000.
 
@@ -53,7 +58,7 @@ Needs Node 24 and pnpm.
 ```bash
 pnpm install
 pnpm dev          # API on :3000 (tsx watch) and the app on :5173 (Vite, proxies /api)
-pnpm test         # Vitest: the repayment engine and the store
+pnpm test         # Vitest: the engine, allowance, saving and the API
 pnpm typecheck
 pnpm build        # dist/client + dist/server
 ```
@@ -78,7 +83,8 @@ The tests check level payments against the standard repayment formula, and pin a
 ```
 src/shared   schema (zod), the engine, first-run data. Used by both client and server.
 src/server   Fastify: GET/PUT /api/scenarios, /healthz, serves the built app.
-src/client   React app: comparison, balance chart, scenario editor, year-by-year table.
-test         Vitest: the engine, saved-file upgrades and the store.
+src/client   React app: comparison, balance chart, scenario editor, year-by-year table, guided tour.
+test         Vitest: the engine, the overpayment allowance, saved-file upgrades, the store and API,
+             saving, number formats and the tour's note placement.
 docs         Screenshots for this README.
 ```

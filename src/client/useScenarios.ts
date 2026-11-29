@@ -1,48 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CLIENT_ID_HEADER, RECOVERED_HEADER, SAVE_SEQ_HEADER } from "../shared/api.js";
 import type { ScenarioFile } from "../shared/schema.js";
+import { newId } from "./format.js";
+import { createSaver, type SaveStatus } from "./saver.js";
 
-/** "unsaved": an edit is waiting for the short pause before it's sent. */
-export type SaveStatus = "loading" | "saved" | "unsaved" | "saving" | "error";
+export type { SaveStatus } from "./saver.js";
 
-const SAVE_DELAY_MS = 500;
+/** Browsers refuse a keepalive request (one that outlives the page) with a body over 64KB. */
+const KEEPALIVE_LIMIT_BYTES = 60_000;
 
-async function request(method: "GET" | "PUT", body?: ScenarioFile): Promise<Response> {
-  const response = await fetch("/api/scenarios", {
-    method,
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) throw new Error(`the server answered ${response.status}`);
-  return response;
-}
+const sizeOf = (data: ScenarioFile): number => new TextEncoder().encode(JSON.stringify(data)).length;
 
 /**
- * Loads scenarios from the server and saves each edit shortly after it's made. Saves go one at a
- * time, always sending the newest edits, so an older save can never land after a newer one.
+ * Loads scenarios from the server and saves each edit shortly after it's made (see createSaver).
+ * Also reports when the saved file couldn't be read and the example was loaded instead.
  */
 export function useScenarios() {
   const [file, setFile] = useState<ScenarioFile | null>(null);
   const [status, setStatus] = useState<SaveStatus>("loading");
   const [error, setError] = useState<string | null>(null);
+  const [recoveredFrom, setRecoveredFrom] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
-  // The newest edits, numbered, and the newest number the server has confirmed.
-  const current = useRef<ScenarioFile | null>(null);
-  const editVersion = useRef(0);
-  const savedVersion = useRef(0);
-  const inFlight = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hasUnsaved = () => editVersion.current > savedVersion.current;
+  const saver = useRef<ReturnType<typeof createSaver> | null>(null);
+  if (!saver.current) {
+    const clientId = newId();
+    saver.current = createSaver({
+      onStatus: (next, message) => {
+        setStatus(next);
+        setError(message);
+      },
+      async send(data, seq, { closing }) {
+        const body = JSON.stringify(data);
+        const response = await fetch("/api/scenarios", {
+          method: "PUT",
+          headers: { "content-type": "application/json", [CLIENT_ID_HEADER]: clientId, [SAVE_SEQ_HEADER]: String(seq) },
+          body,
+          keepalive: closing && sizeOf(data) <= KEEPALIVE_LIMIT_BYTES,
+        });
+        if (!response.ok) throw new Error(`the server answered ${response.status}`);
+      },
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
-    request("GET")
-      .then((r) => r.json())
-      .then((data: ScenarioFile) => {
+    setStatus("loading");
+    setError(null);
+    fetch("/api/scenarios")
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`the server answered ${response.status}`);
+        const data = (await response.json()) as ScenarioFile;
         // A hot reload runs this again: keep edits the server hasn't got yet.
-        if (cancelled || hasUnsaved()) return;
-        current.current = data;
+        if (cancelled || !saver.current?.loaded(data)) return;
         setFile(data);
-        setStatus("saved");
+        setRecoveredFrom(response.headers.get(RECOVERED_HEADER));
       })
       .catch((e: Error) => {
         if (cancelled) return;
@@ -52,65 +64,41 @@ export function useScenarios() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAttempt]);
 
-  const flush = useCallback(async function flush(): Promise<void> {
-    clearTimeout(timer.current);
-    const data = current.current;
-    // A save already on its way sends again when it finishes if there are newer edits.
-    if (!data || !hasUnsaved() || inFlight.current) return;
-    const version = editVersion.current;
-    inFlight.current = true;
-    setStatus("saving");
-    try {
-      await request("PUT", data);
-      savedVersion.current = Math.max(savedVersion.current, version);
-      setError(null);
-    } catch (e) {
-      setStatus("error");
-      setError(`Changes not saved: ${(e as Error).message}.`);
-      return;
-    } finally {
-      inFlight.current = false;
-    }
-    if (hasUnsaved()) await flush();
-    else setStatus("saved");
-  }, []);
-
-  const update = useCallback(
-    (change: (current: ScenarioFile) => ScenarioFile) => {
-      if (!current.current) return;
-      const next = change(current.current);
-      current.current = next;
-      editVersion.current += 1;
-      setFile(next);
-      setStatus((s) => (s === "error" ? s : "unsaved"));
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
-    },
-    [flush],
-  );
-
-  // Closing or leaving the page mid-pause would drop the last edit; send it on the way out.
   useEffect(() => {
-    const sendNow = () => {
-      if (!current.current || !hasUnsaved()) return;
-      clearTimeout(timer.current);
-      void fetch("/api/scenarios", {
-        method: "PUT",
-        keepalive: true,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(current.current),
-      }).catch(() => undefined);
+    const current = saver.current!;
+    // Too big to send as the page closes: ask the browser to warn, and try to save normally.
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!current.hasUnsaved() || !file || sizeOf(file) <= KEEPALIVE_LIMIT_BYTES) return;
+      event.preventDefault();
+      void current.flush();
     };
-    window.addEventListener("pagehide", sendNow);
+    const pageHide = () => current.pageClosing();
+    window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("pagehide", pageHide);
     return () => {
-      window.removeEventListener("pagehide", sendNow);
-      clearTimeout(timer.current);
+      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("pagehide", pageHide);
     };
+  }, [file]);
+
+  useEffect(() => () => saver.current?.dispose(), []);
+
+  const update = useCallback((change: (current: ScenarioFile) => ScenarioFile) => {
+    const base = saver.current!.latest();
+    if (!base) return;
+    const next = change(base);
+    saver.current!.edit(next);
+    setFile(next);
   }, []);
 
-  const retry = useCallback(() => void flush(), [flush]);
+  const retry = useCallback(() => {
+    if (file) void saver.current!.flush();
+    else setLoadAttempt((n) => n + 1);
+  }, [file]);
 
-  return { file, status, error, update, retry };
+  const dismissRecovered = useCallback(() => setRecoveredFrom(null), []);
+
+  return { file, status, error, update, retry, recoveredFrom, dismissRecovered };
 }

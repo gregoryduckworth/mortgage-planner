@@ -6,6 +6,7 @@ import { ComparisonStrip } from "./components/ComparisonStrip.js";
 import { ScenarioBar } from "./components/ScenarioBar.js";
 import { ScenarioEditor } from "./components/ScenarioEditor.js";
 import { YearTable } from "./components/YearTable.js";
+import { MAX_COMPARED, toggleInComparison } from "./comparison.js";
 import { newId } from "./format.js";
 import { useScenarios } from "./useScenarios.js";
 
@@ -16,7 +17,6 @@ export interface Simulated {
   baseline: SimulationResult;
 }
 
-const MAX_COMPARED = 8;
 
 function freeColorSlot(scenarios: Scenario[]): number {
   const used = new Set(scenarios.map((s) => s.colorSlot));
@@ -40,7 +40,7 @@ function blankScenario(scenarios: Scenario[]): Scenario {
 }
 
 export function App() {
-  const { file, status, error, update, retry } = useScenarios();
+  const { file, status, error, update, retry, recoveredFrom, dismissRecovered } = useScenarios();
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const simulated = useMemo(() => {
@@ -55,7 +55,16 @@ export function App() {
     return (
       <main className="page">
         <h1 className="title">Mortgage planner</h1>
-        <p className={status === "error" ? "notice notice-error" : "notice"}>{error ?? "Loading your scenarios…"}</p>
+        {status === "error" ? (
+          <p className="notice notice-error" role="alert">
+            {error}{" "}
+            <button type="button" className="link-button" onClick={retry}>
+              Try again
+            </button>
+          </p>
+        ) : (
+          <p className="notice">Loading your scenarios…</p>
+        )}
       </main>
     );
   }
@@ -92,11 +101,7 @@ export function App() {
     setActiveId(null);
   };
 
-  const toggleCompared = (id: string) =>
-    update((f) => ({
-      ...f,
-      compared: f.compared.includes(id) ? f.compared.filter((c) => c !== id) : [...f.compared, id],
-    }));
+  const toggleCompared = (id: string) => update((f) => ({ ...f, compared: toggleInComparison(f.compared, id) }));
 
   const change = (next: Scenario) =>
     update((f) => ({ ...f, scenarios: f.scenarios.map((s) => (s.id === next.id ? next : s)) }));
@@ -107,6 +112,16 @@ export function App() {
         <h1 className="title">Mortgage planner</h1>
         <SaveState status={status} error={error} onRetry={retry} />
       </header>
+
+      {recoveredFrom && (
+        <p className="notice notice-error notice-action" role="alert">
+          Your saved scenarios couldn’t be read, so you’re seeing the example plan. The old file was kept as “{recoveredFrom}” in
+          the data folder.{" "}
+          <button type="button" className="link-button" onClick={dismissRecovered}>
+            Dismiss
+          </button>
+        </p>
+      )}
 
       <ScenarioBar
         scenarios={scenarios}
@@ -125,9 +140,13 @@ export function App() {
               {!file.compared.includes(active.id) && (
                 <p className="notice notice-action">
                   “{active.name || "Untitled"}” isn’t in the comparison, so its results aren’t shown.{" "}
-                  <button type="button" className="link-button" onClick={() => toggleCompared(active.id)}>
-                    Compare it
-                  </button>
+                  {file.compared.length >= MAX_COMPARED ? (
+                    <>You can compare up to {MAX_COMPARED} scenarios. Untick one above to make room.</>
+                  ) : (
+                    <button type="button" className="link-button" onClick={() => toggleCompared(active.id)}>
+                      Compare it
+                    </button>
+                  )}
                 </p>
               )}
               {compared.length > 0 && (

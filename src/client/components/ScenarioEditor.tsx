@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { Overpayment, Part, RateChange, Scenario } from "../../shared/schema.js";
 import { monthlyPayment, partClearings, simulate } from "../../shared/simulate.js";
+import { paymentCount, switchFrequency } from "../../shared/overpayments.js";
 import { duration, money, monthYear, monthsBetween, newId } from "../format.js";
 import { NumberField } from "./NumberField.js";
 
@@ -192,10 +193,16 @@ function PartRow({ part, canRemove, onChange, onRemove }: { part: Part; canRemov
             <li key={c.id} className="rule">
               <NumberField label="After" suffix="months" integer min={1} max={termMonths - 1} value={c.afterMonths} onChange={(v) => setChange(c.id, { afterMonths: v })} className="field-narrow" />
               <NumberField label="New rate" suffix="%" scale={100} max={100} value={c.annualRate} onChange={(v) => setChange(c.id, { annualRate: v })} className="field-narrow" />
-              {c.afterMonths >= termMonths && (
+              {c.afterMonths >= termMonths ? (
                 <p className="rule-warning" role="status">
                   This is after the {part.termYears}-year term ends, so it never applies.
                 </p>
+              ) : (
+                part.rateChanges.findIndex((x) => x.afterMonths === c.afterMonths) < part.rateChanges.indexOf(c) && (
+                  <p className="rule-warning" role="status">
+                    Another rate change is already after {c.afterMonths} months, so this one never applies.
+                  </p>
+                )
               )}
               <button
                 type="button"
@@ -236,26 +243,6 @@ const AMOUNT_LABEL: Record<Overpayment["frequency"], string> = {
   "one-off": "Amount",
 };
 
-/**
- * Switching between monthly and yearly keeps the same total a year (£10,000 a year ↔ £833.33 a month).
- * Going back to yearly snaps a total that's within the pennies lost to rounding to whole pounds.
- */
-function convertAmount(amount: number, from: Overpayment["frequency"], to: Overpayment["frequency"]): number {
-  if (from === "yearly" && to === "monthly") return Math.round((amount / 12) * 100) / 100;
-  if (from === "monthly" && to === "yearly") {
-    const yearly = Math.round(amount * 12 * 100) / 100;
-    return Math.abs(yearly - Math.round(yearly)) <= 0.06 ? Math.round(yearly) : yearly;
-  }
-  return amount;
-}
-
-/** How many payments an overpayment makes, so its row can say what it adds up to. */
-function paymentCount(o: Overpayment): number {
-  if (o.frequency === "one-off") return 1;
-  if (o.frequency === "yearly") return Math.max(0, o.toYear - o.fromYear + 1);
-  return Math.max(0, (o.toYear - o.fromYear) * 12 + (o.toMonth - o.fromMonth) + 1);
-}
-
 function OverpaymentRow({ overpayment: o, onChange, onRemove }: { overpayment: Overpayment; onChange: (o: Partial<Overpayment>) => void; onRemove: () => void }) {
   const count = paymentCount(o);
   const amount = money(o.amount, !Number.isInteger(o.amount));
@@ -268,7 +255,7 @@ function OverpaymentRow({ overpayment: o, onChange, onRemove }: { overpayment: O
           <legend className="visually-hidden">Type of overpayment</legend>
           {FREQUENCIES.map((f) => (
             <label key={f.value} className="segment">
-              <input type="radio" name={`frequency-${o.id}`} value={f.value} checked={o.frequency === f.value} onChange={() => onChange({ frequency: f.value, amount: convertAmount(o.amount, o.frequency, f.value) })} />
+              <input type="radio" name={`frequency-${o.id}`} value={f.value} checked={o.frequency === f.value} onChange={() => onChange(switchFrequency(o, f.value))} />
               <span>{f.label}</span>
             </label>
           ))}

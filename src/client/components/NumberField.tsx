@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { parseNumberInput } from "../format.js";
 
 interface Props {
   label: string;
@@ -25,20 +26,21 @@ interface Props {
 export function NumberField(props: Props) {
   const { label, value, onChange, prefix, suffix, scale = 1, min = 0, max = Infinity, integer, hideLabel, className } = props;
   const shown = Number((value * scale).toFixed(6));
+  const isMoney = prefix === "£";
   // Amounts read more easily as 142,350.75; whole-number fields (years, terms, months) stay plain.
   const format = (n: number) =>
     integer
       ? String(n)
       : n.toLocaleString("en-GB", {
           // Pounds with pence show both digits: 9,420.50, not 9,420.5.
-          minimumFractionDigits: prefix === "£" && !Number.isInteger(n) ? 2 : 0,
+          minimumFractionDigits: isMoney && !Number.isInteger(n) ? 2 : 0,
           maximumFractionDigits: 6,
         });
   const [text, setText] = useState(format(shown));
 
   // Follow changes made elsewhere, but leave a half-typed value alone while it still means the same number.
   useEffect(() => {
-    setText((current) => (Number(current.replace(/[,£%\s]/g, "")) === shown ? current : format(shown)));
+    setText((current) => (parseNumberInput(current, isMoney) === shown ? current : format(shown)));
   }, [shown]);
 
   return (
@@ -51,10 +53,9 @@ export function NumberField(props: Props) {
           inputMode="decimal"
           value={text}
           onChange={(e) => {
-            const raw = e.target.value.replace(/[,£%\s]/g, "");
             setText(e.target.value);
-            const parsed = Number(raw);
-            const valid = raw !== "" && Number.isFinite(parsed) && parsed >= min && parsed <= max;
+            const parsed = parseNumberInput(e.target.value, isMoney);
+            const valid = parsed !== null && parsed >= min && parsed <= max;
             if (valid && (!integer || Number.isInteger(parsed))) onChange(parsed / scale);
           }}
           onBlur={() => setText(format(shown))}

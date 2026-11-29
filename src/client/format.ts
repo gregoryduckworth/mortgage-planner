@@ -27,3 +27,22 @@ export const percent = (rate: number): string => `${Number((rate * 100).toFixed(
 
 /** Works on plain http too, where crypto.randomUUID isn't available. */
 export const newId = (): string => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+/**
+ * Reads a number typed into a field, or null if it isn't one. In money fields commas separate
+ * thousands (142,350.75), unless a comma is followed by just one or two final digits with no point
+ * (9420,50), which is pence. Elsewhere, such as rates, a single comma is a decimal point, so a rate
+ * typed as 4,5 is 4.5 and not 45.
+ */
+export function parseNumberInput(text: string, isMoney: boolean): number | null {
+  let raw = text.replace(/[£%\s]/g, "");
+  if (isMoney) {
+    raw = !raw.includes(".") && /,\d{1,2}$/.test(raw) ? raw.replace(/,(\d{1,2})$/, ".$1") : raw;
+    raw = raw.replace(/,/g, "");
+  } else if (/^[^,.]*,[^,.]*$/.test(raw)) {
+    raw = raw.replace(",", ".");
+  }
+  if (raw === "" || raw.includes(",")) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}

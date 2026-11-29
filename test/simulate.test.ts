@@ -119,6 +119,54 @@ describe("simulate, overpayment allocation", () => {
   });
 });
 
+describe("simulate, a cleared part's payment with proportional allocation", () => {
+  it("shares the cleared part's payment between the others by balance", () => {
+    // At 0%: A pays £100 a month and clears after a year; B and C owe £10,800 and £21,600 by then.
+    const s = scenario({
+      allocation: "by-balance",
+      parts: [
+        part({ name: "A", amount: 1_200, annualRate: 0, termYears: 1 }),
+        part({ name: "B", amount: 12_000, annualRate: 0, termYears: 10 }),
+        part({ name: "C", amount: 24_000, annualRate: 0, termYears: 10 }),
+      ],
+    });
+
+    const result = simulate(s);
+
+    // Month 13: B pays £100 + £33.33 of A's payment, C pays £200 + £66.67.
+    expect(result.months[12]?.partBalances).toEqual([0, 10_666.67, 21_333.33]);
+  });
+});
+
+describe("simulate, calendar years", () => {
+  it("totals a part year for a mortgage that starts in November", () => {
+    const s = scenario({ startYear: 2026, startMonth: 11, parts: [part({ amount: 1_200, annualRate: 0, termYears: 1 })] });
+
+    const result = simulate(s);
+
+    expect(result.years.map((y) => [y.year, y.payment])).toEqual([
+      [2026, 200],
+      [2027, 1_000],
+    ]);
+  });
+});
+
+describe("simulate, a rate change on a part already paid off", () => {
+  it("leaves the part paid off and charges it no interest", () => {
+    const s = scenario({
+      parts: [
+        part({ name: "Paid early", amount: 5_000, annualRate: 0, termYears: 10, rateChanges: [{ id: "r", afterMonths: 12, annualRate: 0.08 }] }),
+        part({ name: "Other", amount: 50_000, annualRate: 0, termYears: 10 }),
+      ],
+      overpayments: [overpayment({ frequency: "one-off", amount: 5_000, fromMonth: 1, fromYear: 2026 })],
+    });
+
+    const result = simulate(s);
+
+    expect({ paidEarly: result.months[24]?.partBalances[0], interest: result.totalInterest }).toEqual({ paidEarly: 0, interest: 0 });
+  });
+});
+
 describe("overpaymentFor", () => {
   const monthly = overpayment({ frequency: "monthly", amount: 100, fromMonth: 3, fromYear: 2026, toMonth: 2, toYear: 2027 });
   const yearly = overpayment({ frequency: "yearly", amount: 5_000, fromMonth: 6, fromYear: 2026, toMonth: 1, toYear: 2028 });
@@ -244,6 +292,24 @@ describe("partClearings", () => {
     const clearings = clearingsOf(scenario({ parts: [part({ amount: 12_000, annualRate: 0, termYears: 1 })] }));
 
     expect(clearings).toEqual([]);
+  });
+
+  it("lists two parts paid off in the same month separately, with the part still owing", () => {
+    const s = scenario({
+      parts: [
+        part({ name: "Small A", amount: 1_000, annualRate: 0.06, termYears: 5 }),
+        part({ name: "Small B", amount: 1_000, annualRate: 0.05, termYears: 5 }),
+        part({ name: "Large", amount: 100_000, annualRate: 0.01, termYears: 25 }),
+      ],
+      overpayments: [overpayment({ frequency: "one-off", amount: 2_000, fromMonth: 1, fromYear: 2026 })],
+    });
+
+    const clearings = clearingsOf(s);
+
+    expect(clearings.map(({ part, year, month, remaining }) => ({ part, year, month, remaining }))).toEqual([
+      { part: 0, year: 2026, month: 1, remaining: [2] },
+      { part: 1, year: 2026, month: 1, remaining: [2] },
+    ]);
   });
 
   it("lists the parts still owing highest rate first", () => {

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { firstOwed } from "../../shared/simulate.js";
 import type { Simulated } from "../App.js";
 import { difference, duration, money, monthYear, monthsBetween } from "../format.js";
 
@@ -13,7 +14,9 @@ export function ComparisonStrip({ items }: { items: Simulated[] }) {
     <section className="comparison" aria-label="Comparison" data-tour="results">
       {items.map((item) => {
         const { scenario, result, baseline } = item;
-        const start = { year: scenario.startYear, month: scenario.startMonth };
+        // Payments count from the first with anything owed, which is later if every part starts later.
+        const firstRow = result.months[firstOwed(result)];
+        const start = firstRow ? { year: firstRow.year, month: firstRow.month } : { year: scenario.startYear, month: scenario.startMonth };
         const saved = baseline.totalInterest - result.totalInterest;
         const sooner = result.payoff && baseline.payoff ? monthsBetween(result.payoff, baseline.payoff) : 0;
         const other = item === reference ? undefined : reference;

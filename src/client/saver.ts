@@ -1,11 +1,11 @@
-import type { ScenarioFile } from "../shared/schema.js";
+import type { PlanFile } from "../shared/plan.js";
 
 /** "unsaved": an edit is waiting for the short pause before it's sent. */
 export type SaveStatus = "loading" | "saved" | "unsaved" | "saving" | "error";
 
 export interface SaverOptions {
   /** Sends the whole file; `seq` numbers the save within this tab. Rejects if it wasn't saved. */
-  send: (data: ScenarioFile, seq: number, options: { closing: boolean }) => Promise<void>;
+  send: (data: PlanFile, seq: number, options: { closing: boolean }) => Promise<void>;
   onStatus: (status: SaveStatus, error: string | null) => void;
   delayMs?: number;
 }
@@ -15,8 +15,8 @@ export interface SaverOptions {
  * older save can never land after a newer one. Separate from React so the ordering can be tested.
  */
 export function createSaver({ send, onStatus, delayMs = 500 }: SaverOptions) {
-  let current: ScenarioFile | null = null;
-  // Edits are numbered; savedVersion is the newest the server has confirmed.
+  let current: PlanFile | null = null;
+  // Edits are numbered; savedVersion is the newest confirmed saved.
   let editVersion = 0;
   let savedVersion = 0;
   let inFlight = false;
@@ -51,17 +51,17 @@ export function createSaver({ send, onStatus, delayMs = 500 }: SaverOptions) {
     hasUnsaved,
 
     /** The newest file: loaded, or as last edited. */
-    latest: (): ScenarioFile | null => current,
+    latest: (): PlanFile | null => current,
 
-    /** The file loaded from the server. Ignored (returns false) if there are edits it would undo. */
-    loaded(data: ScenarioFile): boolean {
+    /** The file loaded from storage. Ignored (returns false) if there are edits it would undo. */
+    loaded(data: PlanFile): boolean {
       if (hasUnsaved()) return false;
       current = data;
       onStatus("saved", null);
       return true;
     },
 
-    edit(next: ScenarioFile): void {
+    edit(next: PlanFile): void {
       current = next;
       editVersion += 1;
       if (!failed) onStatus("unsaved", null);

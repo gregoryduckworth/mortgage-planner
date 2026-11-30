@@ -534,6 +534,11 @@ body {
   flex: none;
 }
 
+/* The start takes a row of its own; what's owed and the rate share the next */
+.part-fields > .field-month-year {
+  grid-column: 1 / -1;
+}
+
 .part-fields {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -608,45 +613,6 @@ body {
 
 .field-affix:last-child {
   padding-left: 0;
-}
-
-/* Worked figures for a setting, shown under its options */
-
-.info-panel {
-  margin-top: 8px;
-  padding: 12px 14px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 6px 6px 0;
-  background: var(--page);
-  font-size: 0.875rem;
-  color: var(--ink-2);
-}
-
-.info-panel p,
-.info-panel ul {
-  margin: 0 0 8px;
-}
-
-.info-panel > :last-child {
-  margin-bottom: 0;
-}
-
-.info-panel ul {
-  padding-left: 18px;
-}
-
-.info-panel li + li {
-  margin-top: 4px;
-}
-
-.info-panel strong,
-.info-panel .info-heading {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.info-panel .info-heading {
-  margin-bottom: 4px;
 }
 
 /* Same height as a .field-box text input, so dropdowns line up with the boxes beside them */
@@ -1452,13 +1418,6 @@ select.field-input {
   white-space: nowrap;
 }
 
-.charge-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  margin: 0;
-}
-
 .charge-hint {
   margin: 0;
   font-size: 0.8125rem;
@@ -1737,64 +1696,14 @@ select.field-input {
   font-size: inherit;
 }
 
-/* An open part: its amount and term, then a section each for its rate, early repayment charge and
-   rate changes, divided by light rules, then a footer to add what's missing or remove the part. */
+/* An open part: when it started, what's owed and its rate, then what that comes to, then a way to
+   change its term, deal or charge, then a footer to remove it. */
 .part-body {
   padding: 14px 16px 12px;
 }
 
-.part-section {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--grid);
-}
-
-.part-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  margin-bottom: 10px;
-}
-
-.part-section-title {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 650;
-}
-
-.rate-type .segment span {
-  white-space: nowrap;
-}
-
-/* What happens when the deal ends: a choice under its label, then the date it ends if it reverts */
-.deal-after {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-  margin-top: 14px;
-}
-
-.deal-after .segment span {
-  white-space: nowrap;
-}
-
-.deal-until {
-  margin-top: 12px;
-}
-
-.rate-now,
-.deal-outlook {
+.rate-now {
   margin: 8px 0 0;
-}
-
-.part-section .charge-rates {
-  margin-top: 12px;
-}
-
-.part-section .rules {
-  margin-bottom: 0;
 }
 
 .part-footer {
@@ -1901,59 +1810,77 @@ select.field-input {
   margin-left: auto;
 }
 
-/* When the early repayment charge ends: first in its section, so no space above */
-.deal-after.charge-end {
-  margin-top: 0;
-}
-
-.charge-until {
-  margin: 8px 0 0;
-}
-
-/* A part's term worked out from when it started: the start and the original term, then what's left */
-.term-started {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  row-gap: 12px;
-}
-
-.term-started > .field-month-year,
-.term-left,
-.term-switch {
-  grid-column: 1 / -1;
-}
-
-.term-left {
-  margin: 0;
+/* What a part's start, settings and the first payment come to, in a few sentences */
+.part-outlook {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--page);
   font-size: 0.875rem;
-}
-
-.term-left:not(.rule-warning) {
   color: var(--ink-2);
 }
 
-.term-switch {
-  justify-self: start;
+.part-outlook p {
+  margin: 0;
 }
 
-/* The term left, worked out from the start: a value in the field's place, not a box to type in */
-.term-left-field {
+.part-outlook p + p {
+  margin-top: 6px;
+}
+
+.part-problem {
+  margin-top: 12px;
+}
+
+/* A part's own term, deal and charge, tucked away until it differs from the settings */
+.part-more {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--grid);
+}
+
+.part-more > summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.part-more-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 14px 12px;
+  margin-top: 12px;
+}
+
+.part-more-body > .segmented-field,
+.part-more-body > .charge-rates {
   grid-column: 1 / -1;
 }
 
-.term-left-value {
-  font-size: 1rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.length-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
 }
 
-.term-started > .term-left {
-  margin-top: -8px;
+/* A label over a row of short options */
+.segmented-field {
+  align-items: flex-start;
 }
 
-/* A deal's length from the start lines its boxes up like the term's */
-.field.deal-length {
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  column-gap: 12px;
+.segmented-field .segment span {
+  white-space: nowrap;
+}
+
+/* The settings each part follows */
+.settings-group {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-group .group-title,
+.settings-group .hint {
+  margin: 0;
 }

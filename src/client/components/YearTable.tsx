@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { allowanceBreaches } from "../../shared/allowance.js";
-import type { MonthRow } from "../../shared/simulate.js";
+import { firstOwed, type MonthRow } from "../../shared/simulate.js";
 import type { Simulated } from "../App.js";
 import { money } from "../format.js";
 
@@ -43,18 +43,24 @@ export function YearTable({ item }: { item: Simulated }) {
   const { scenario, result } = item;
   const parts = useMemo(() => scenario.parts.filter((p) => p.amount > 0), [scenario.parts]);
   const keys = parts.map((p) => p.id);
-  const amounts = useMemo(() => parts.map((p) => p.amount), [parts]);
+  // What each part owes before the first payment: nothing yet for one that starts later.
+  const amounts = result.startingBalances;
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+
+  // From the first month with anything owed: a plan whose parts all start later begins then.
+  const shownMonths = useMemo(() => result.months.slice(firstOwed(result)), [result]);
+  const firstYear = shownMonths[0]?.year ?? -Infinity;
+  const years = result.years.filter((y) => y.year >= firstYear);
 
   const monthsByYear = useMemo(() => {
     const map = new Map<number, MonthRow[]>();
-    for (const m of result.months) {
+    for (const m of shownMonths) {
       const list = map.get(m.year);
       if (list) list.push(m);
       else map.set(m.year, [m]);
     }
     return map;
-  }, [result.months]);
+  }, [shownMonths]);
 
   /** Each month's part balances before it, to tell the month a part is paid off. */
   const balancesBefore = useMemo(() => {
@@ -95,7 +101,7 @@ export function YearTable({ item }: { item: Simulated }) {
           applies.
         </p>
       )}
-      {result.years.length === 0 ? (
+      {years.length === 0 ? (
         <p className="hint">Nothing to repay yet. Add a part with an amount.</p>
       ) : (
         <div className="table-scroll">
@@ -115,7 +121,7 @@ export function YearTable({ item }: { item: Simulated }) {
               </tr>
             </thead>
             <tbody>
-              {result.years.map((y, yi) => {
+              {years.map((y, yi) => {
                 const isOpen = expanded.has(y.year);
                 return (
                   <Fragment key={y.year}>
@@ -138,7 +144,7 @@ export function YearTable({ item }: { item: Simulated }) {
                       <td>{money(y.payment)}</td>
                       <Overpaid value={y.overpayment} over={overByYear.get(y.year)} />
                       <td className="col-total">{money(y.closing)}</td>
-                      <PartBalances balances={y.partBalances} before={result.years[yi - 1]?.partBalances ?? amounts} keys={keys} />
+                      <PartBalances balances={y.partBalances} before={years[yi - 1]?.partBalances ?? amounts} keys={keys} />
                     </tr>
                     {isOpen &&
                       (monthsByYear.get(y.year) ?? []).map((m) => (

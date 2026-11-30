@@ -1,7 +1,7 @@
-import type { Scenario } from "../../shared/schema.js";
+import type { Plan } from "../../shared/plan.js";
 
 interface Props {
-  scenarios: Scenario[];
+  scenarios: Plan[];
   activeId: string | undefined;
   compared: string[];
   maxCompared: number;

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { firstOwed } from "../../shared/simulate.js";
 import type { Simulated } from "../App.js";
 import { money, monthYear } from "../format.js";
 
@@ -8,7 +9,10 @@ type Point = { t: number } & Record<string, number | null>;
 const toIndex = (year: number, month: number) => year * 12 + (month - 1);
 const fromIndex = (t: number) => ({ year: Math.floor(t / 12), month: (t % 12) + 1 });
 
-/** One point per month: each scenario's balance, from its opening balance until it's cleared. */
+/**
+ * One point per month: each scenario's balance, from what's owed before its first payment until it's
+ * cleared. A scenario whose parts all start later begins when the first is borrowed.
+ */
 function buildSeries(items: Simulated[]): Point[] {
   const byMonth = new Map<number, Point>();
   const at = (t: number) => {
@@ -17,10 +21,11 @@ function buildSeries(items: Simulated[]): Point[] {
     return point;
   };
   for (const { scenario, result } of items) {
-    const first = result.months[0];
+    const months = result.months.slice(firstOwed(result));
+    const first = months[0];
     if (!first) continue;
-    at(toIndex(scenario.startYear, scenario.startMonth) - 1)[scenario.id] = first.opening;
-    for (const m of result.months) at(toIndex(m.year, m.month))[scenario.id] = m.closing;
+    at(toIndex(first.year, first.month) - 1)[scenario.id] = first.opening;
+    for (const m of months) at(toIndex(m.year, m.month))[scenario.id] = m.closing;
   }
   return [...byMonth.values()].sort((a, b) => a.t - b.t);
 }

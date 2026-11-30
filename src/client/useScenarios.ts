@@ -1,21 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ScenarioFile } from "../shared/schema.js";
+import type { PlanFile } from "../shared/plan.js";
 import { createSaver, type SaveStatus } from "./saver.js";
-import { defaultStorage, sizeOf, type Storage } from "./storage.js";
+import { browserStorage, type Storage } from "./storage.js";
 
 export type { SaveStatus } from "./saver.js";
 
-/** Browsers refuse a keepalive request (one that outlives the page) with a body over 64KB. */
-const KEEPALIVE_LIMIT_BYTES = 60_000;
-
 /**
- * Loads scenarios from where they're kept (the server, or this browser in the GitHub Pages build) and
- * saves each edit shortly after it's made (see createSaver). Also reports when the saved copy couldn't
- * be read and the example was loaded instead.
+ * Loads plans from this browser and saves each edit shortly after it's made (see createSaver). Also
+ * reports when the saved copy couldn't be read and the example was loaded instead.
  */
 export function useScenarios(storage?: Storage) {
-  const [store] = useState(() => storage ?? defaultStorage());
-  const [file, setFile] = useState<ScenarioFile | null>(null);
+  const [store] = useState(() => storage ?? browserStorage());
+  const [file, setFile] = useState<PlanFile | null>(null);
   const [status, setStatus] = useState<SaveStatus>("loading");
   const [error, setError] = useState<string | null>(null);
   const [recoveredFrom, setRecoveredFrom] = useState<string | null>(null);
@@ -47,7 +43,7 @@ export function useScenarios(storage?: Storage) {
       .catch((e: Error) => {
         if (cancelled) return;
         setStatus("error");
-        setError(`Couldn't load your scenarios: ${e.message}.`);
+        setError(`Couldn't load your plans: ${e.message}.`);
       });
     return () => {
       cancelled = true;
@@ -56,25 +52,14 @@ export function useScenarios(storage?: Storage) {
 
   useEffect(() => {
     const current = saver.current!;
-    // Too big to send to the server as the page closes: ask the browser to warn, and try to save
-    // normally. Saving in the browser is immediate, so it never needs this.
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (store.kind !== "server" || !current.hasUnsaved() || !file || sizeOf(file) <= KEEPALIVE_LIMIT_BYTES) return;
-      event.preventDefault();
-      void current.flush();
-    };
     const pageHide = () => current.pageClosing();
-    window.addEventListener("beforeunload", beforeUnload);
     window.addEventListener("pagehide", pageHide);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      window.removeEventListener("pagehide", pageHide);
-    };
-  }, [file, store]);
+    return () => window.removeEventListener("pagehide", pageHide);
+  }, []);
 
   useEffect(() => () => saver.current?.dispose(), []);
 
-  const update = useCallback((change: (current: ScenarioFile) => ScenarioFile) => {
+  const update = useCallback((change: (current: PlanFile) => PlanFile) => {
     const base = saver.current!.latest();
     if (!base) return;
     const next = change(base);
@@ -89,5 +74,5 @@ export function useScenarios(storage?: Storage) {
 
   const dismissRecovered = useCallback(() => setRecoveredFrom(null), []);
 
-  return { file, status, error, update, retry, recoveredFrom, dismissRecovered, savedIn: store.kind };
+  return { file, status, error, update, retry, recoveredFrom, dismissRecovered };
 }

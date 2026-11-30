@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BROWSER_KEY, browserStorage } from "../src/client/storage.js";
-import type { ScenarioFile } from "../src/shared/schema.js";
+import { BROWSER_KEY, browserStorage, planFileText, readPlanFile } from "../src/client/storage.js";
+import type { PlanFile } from "../src/shared/plan.js";
 import { seedFile } from "../src/shared/seed.js";
 
 /** An in-memory stand-in for the browser's local storage. */
@@ -21,7 +21,7 @@ function memoryStore(initial: Record<string, string> = {}, { full = false } = {}
   };
 }
 
-const saved: ScenarioFile = { ...seedFile, compared: [] };
+const saved: PlanFile = { ...seedFile, compared: [] };
 const at = () => new Date("2026-03-01T09:00:00Z");
 
 describe("browserStorage", () => {
@@ -53,5 +53,29 @@ describe("browserStorage", () => {
     await expect(browserStorage(memoryStore({}, { full: true })).save(saved, 1, { closing: false })).rejects.toThrow(
       "this browser wouldn't store them (QuotaExceededError)",
     );
+  });
+});
+
+describe("readPlanFile", () => {
+  it("reads plans saved to a file", () => {
+    expect(readPlanFile(planFileText(seedFile))).toEqual(seedFile);
+  });
+
+  it("says when a file isn't a plans file", () => {
+    expect(() => readPlanFile("{not json")).toThrow("It isn't a plans file.");
+  });
+});
+
+describe("browserStorage, plans saved before parts had a start", () => {
+  it("converts them as they load", async () => {
+    const before = {
+      version: 2,
+      compared: [],
+      scenarios: [{ id: "s", name: "Scenario", colorSlot: 0, startYear: 2028, startMonth: 3, parts: [], overpayments: [], allocation: "highest-rate-first", whenPartClears: "redirect" }],
+    };
+
+    const { file } = await browserStorage(memoryStore({ [BROWSER_KEY]: JSON.stringify(before) })).load();
+
+    expect(file.version).toBe(3);
   });
 });

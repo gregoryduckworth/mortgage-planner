@@ -28,6 +28,11 @@ export const PartSchema = z.object({
   termMonths: z.number().int().min(0).max(11).optional(),
   rateChanges: z.array(RateChangeSchema),
   /**
+   * The payments before the part's first, for a part that starts after the scenario's first payment:
+   * it owes nothing until then, when `amount` is borrowed, and its term runs from then.
+   */
+  startsAfter: z.number().int().min(0).optional(),
+  /**
    * When the part's payments started, for a mortgage that began before the first payment here, and
    * the term it was taken over. Once that term is entered, the part's termYears/termMonths are worked
    * out from them; until then, the term left stays as entered.
@@ -61,6 +66,12 @@ export const PartSchema = z.object({
       typical: z.boolean().optional(),
       /** Ends when the part's deal ends, so untilMonth/untilYear follow the deal's end date. */
       withDeal: z.boolean().optional(),
+      /**
+       * When the deal started. If set, `rates` are counted from it, a year at a time, rather than back
+       * from untilMonth/untilYear, so a deal that isn't whole years has a short final year.
+       */
+      fromMonth: Month.optional(),
+      fromYear: z.number().int().optional(),
     })
     .optional(),
 }).refine((p) => termLength(p) > 0, { message: "A part's term must be at least a month", path: ["termMonths"] });

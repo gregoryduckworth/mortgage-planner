@@ -29,42 +29,11 @@ export interface OverPiece {
   rate: number | null;
 }
 
-/** One year of a deal's early repayment charge: its rate, and the last month it covers. */
-export interface ChargeYear {
-  rate: number;
-  untilMonth: number;
-  untilYear: number;
-}
-
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 const monthIndex = (year: number, month: number): number => year * 12 + month - 1;
 
-/**
- * A charge's yearly rates with the month each one ends, first year first. Years are counted back
- * from when the charge ends, so the last rate covers the final 12 months. A single rate covers the
- * whole time, ending when the charge does.
- */
-export function chargeYears(erc: EarlyRepaymentCharge): ChargeYear[] {
-  const rates = erc.rates ?? [];
-  const end = monthIndex(erc.untilYear, erc.untilMonth);
-  return rates.map((rate, i) => {
-    const until = end - (rates.length - 1 - i) * 12;
-    return { rate, untilMonth: (until % 12) + 1, untilYear: Math.floor(until / 12) };
-  });
-}
-
 /** The typical charge with `yearsLeft` years of the charge left (1 in its final year): 1% a year, up to 5%. */
 const typicalRate = (yearsLeft: number): number => Math.min(5, yearsLeft) / 100;
-
-/**
- * The typical charge's rate for each year of it from a month on (the first payment), first year
- * first, counted back from when it ends: say 3%, 2%, 1% with three years left. Empty if it's ended.
- */
-export function typicalRates(erc: EarlyRepaymentCharge, fromYear: number, fromMonth: number): number[] {
-  const gap = monthIndex(erc.untilYear, erc.untilMonth) - monthIndex(fromYear, fromMonth);
-  const years = gap >= 0 ? Math.floor(gap / 12) + 1 : 0;
-  return Array.from({ length: years }, (_, i) => typicalRate(years - i));
-}
 
 /**
  * The charge rate on overpaying beyond the allowance in a month, or null if there's no charge then
@@ -78,6 +47,11 @@ export function chargeRateAt(erc: EarlyRepaymentCharge | undefined, year: number
   const yearsBeforeEnd = Math.floor((end - at) / 12);
   if (erc.typical) return typicalRate(yearsBeforeEnd + 1);
   if (!erc.rates?.length) return null;
+  if (erc.fromYear !== undefined && erc.fromMonth !== undefined) {
+    // Counted from the deal's start: the first 12 months are its first year.
+    const year = Math.floor((at - monthIndex(erc.fromYear, erc.fromMonth)) / 12);
+    return erc.rates[Math.min(Math.max(year, 0), erc.rates.length - 1)] ?? null;
+  }
   return erc.rates[Math.max(0, erc.rates.length - 1 - yearsBeforeEnd)] ?? null;
 }
 
@@ -107,7 +81,11 @@ export function allowanceBreaches(scenario: Scenario, result: SimulationResult):
     let end = first;
     while (end < result.months.length && result.months[end]!.year === year) end++;
     const months = result.months.slice(first, end);
-    const owedAtStart = first === 0 ? parts.map((p) => p.amount) : result.months[first - 1]!.partBalances;
+    // What each part owed on 1 January, or for a part borrowed during the year, what was borrowed.
+    const owedAtStart = (first === 0 ? result.startingBalances : result.months[first - 1]!.partBalances).map((owed, i) => {
+      const start = result.partStarts[i] ?? 0;
+      return start > first && start < end ? (parts[i]?.amount ?? 0) : owed;
+    });
 
     /** What each counted part was overpaid each month while its charge applied (0 otherwise). */
     const paid = (i: number) => months.map((m) => (chargeApplies(parts[i], m.year, m.month) ? (m.partOverpaid[i] ?? 0) : 0));

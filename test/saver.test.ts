@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSaver, type SaveStatus } from "../src/client/saver.js";
-import type { ScenarioFile } from "../src/shared/schema.js";
+import type { PlanFile } from "../src/shared/plan.js";
 import { seedFile } from "../src/shared/seed.js";
 
-const named = (name: string): ScenarioFile => ({ ...seedFile, scenarios: seedFile.scenarios.map((s) => ({ ...s, name })) });
-const nameOf = (data: ScenarioFile) => data.scenarios[0]?.name;
+const named = (name: string): PlanFile => ({ ...seedFile, scenarios: seedFile.scenarios.map((s) => ({ ...s, name })) });
+const nameOf = (data: PlanFile) => data.scenarios[0]?.name;
 
 /** A send stub whose saves stay in flight until the test settles them. */
 function controllableSend() {
   const calls: { name: string | undefined; seq: number; closing: boolean; settle: (ok: boolean) => void }[] = [];
   const send = vi.fn(
-    (data: ScenarioFile, seq: number, { closing }: { closing: boolean }) =>
+    (data: PlanFile, seq: number, { closing }: { closing: boolean }) =>
       new Promise<void>((resolve, reject) => {
         calls.push({ name: nameOf(data), seq, closing, settle: (ok) => (ok ? resolve() : reject(new Error("offline"))) });
       }),

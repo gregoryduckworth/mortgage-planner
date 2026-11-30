@@ -23,6 +23,8 @@ export interface MonthRow {
   partPayments: number[];
   /** Each part's interest rate this month. */
   partRates: number[];
+  /** The interest each part was charged this month. */
+  partInterest: number[];
 }
 
 export interface YearRow {
@@ -43,8 +45,12 @@ export interface SimulationResult {
   totalInterest: number;
   totalPaid: number;
   totalOverpaid: number;
-  /** Sum of every part's monthly payment in the first month. */
+  /** Sum of every part's monthly payment in the first month with anything owed. */
   startingMonthlyPayment: number;
+  /** Each part's first payment, counted from the scenario's first (0); later for a part that starts later. */
+  partStarts: number[];
+  /** What each part owes before the first payment: nothing yet for a part that starts later. */
+  startingBalances: number[];
 }
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
@@ -175,12 +181,21 @@ export function overpaymentFor(scenario: Scenario, year: number, month: number):
 export function simulate(scenario: Scenario): SimulationResult {
   const parts = scenario.parts.filter((p) => p.amount > 0);
   const termMonths = parts.map(termLength);
-  const horizon = Math.max(0, ...termMonths);
+  // A part that starts later is borrowed at its first payment, and its term runs from then.
+  const starts = parts.map((p) => p.startsAfter ?? 0);
+  /** The payment after each part's last: its start plus its term. */
+  const ends = parts.map((_, i) => (starts[i] ?? 0) + (termMonths[i] ?? 0));
+  const horizon = Math.max(0, ...ends);
 
-  const balances = parts.map((p) => p.amount);
+  const balances = parts.map((p, i) => (starts[i] === 0 ? p.amount : 0));
+  const startingBalances = balances.slice();
   const rates = parts.map((p) => rateAt(scenario, p, 0));
-  const payments = parts.map((p, i) => monthlyPayment(p.amount, rates[i] ?? 0, termMonths[i] ?? 0));
-  const startingMonthlyPayment = round2(payments.reduce((s, p) => s + p, 0));
+  const payments = parts.map((p, i) => (starts[i] === 0 ? monthlyPayment(p.amount, rates[i] ?? 0, termMonths[i] ?? 0) : 0));
+  // The monthly payment once there's anything to pay: from the first payment, or when the first part starts.
+  const firstStart = starts.length ? Math.min(...starts) : 0;
+  const startingMonthlyPayment = round2(
+    parts.reduce((sum, p, i) => (starts[i] === firstStart ? sum + monthlyPayment(p.amount, rateAt(scenario, p, firstStart), termMonths[i] ?? 0) : sum), 0),
+  );
   /** Each part's payment as the lender works it out; `payments` is what's paid, which can be more with "keep". */
   const lenderPayments = payments.slice();
   const keepPaying = scenario.whenPaymentFalls === "keep";
@@ -190,7 +205,7 @@ export function simulate(scenario: Scenario): SimulationResult {
    * payment recalculated at a rate change, go to the parts still owing. It still rises if a rate
    * change makes the required payments add up to more.
    */
-  let budget = startingMonthlyPayment;
+  let budget = round2(payments.reduce((s, p) => s + p, 0));
 
   const months: MonthRow[] = [];
 
@@ -210,12 +225,28 @@ export function simulate(scenario: Scenario): SimulationResult {
     const monthOfYear0 = scenario.startMonth - 1 + t;
     const year = scenario.startYear + Math.floor(monthOfYear0 / 12);
     const month = (monthOfYear0 % 12) + 1;
-    const opening = round2(balances.reduce((s, b) => s + b, 0));
     if (year !== allowanceYear) {
       allowanceYear = year;
       owedAtYearStart = balances.slice();
       counted = parts.map(() => 0);
     }
+    // A part that starts this month is borrowed now, with its payment over its whole term, and its
+    // allowance this year is a share of what's borrowed. While other parts still owe, the monthly
+    // total rises by its payment; if nothing else is owed, the total starts again from its payment.
+    const anyClearedBefore = balances.some((b, i) => t > (starts[i] ?? 0) && b <= 0);
+    const owingBefore = balances.some((b, i) => t > (starts[i] ?? 0) && b > 0);
+    let freshStart = false;
+    parts.forEach((part, i) => {
+      if (t === 0 || t !== starts[i]) return;
+      balances[i] = part.amount;
+      rates[i] = rateAt(scenario, part, t);
+      payments[i] = monthlyPayment(part.amount, rates[i] ?? 0, termMonths[i] ?? 0);
+      lenderPayments[i] = payments[i] ?? 0;
+      owedAtYearStart[i] = part.amount;
+      if (anyClearedBefore && owingBefore) budget = round2(budget + (payments[i] ?? 0));
+      if (!owingBefore) freshStart = true;
+    });
+    const opening = round2(balances.reduce((s, b) => s + b, 0));
     const charged = parts.map((_, i) => chargeApplies(i, year, month));
     const room = (): Room => ({
       charged,
@@ -230,27 +261,28 @@ export function simulate(scenario: Scenario): SimulationResult {
     // tracker), the lender works its payment out again over the term left. With "keep", a payment
     // that would fall stays as it was, and what's paid above the lender's figure is an overpayment.
     parts.forEach((part, i) => {
+      if (t <= (starts[i] ?? 0)) return;
       const newRate = rateAt(scenario, part, t);
       if (newRate === rates[i] && !part.rateChanges.some((c) => c.afterMonths === t)) return;
       rates[i] = newRate;
       if ((balances[i] ?? 0) <= 0) return;
-      const fresh = monthlyPayment(balances[i] ?? 0, newRate, (termMonths[i] ?? 0) - t);
+      const fresh = monthlyPayment(balances[i] ?? 0, newRate, (ends[i] ?? 0) - t);
       lenderPayments[i] = fresh;
       payments[i] = keepPaying ? Math.max(fresh, payments[i] ?? 0) : fresh;
     });
     const required = round2(payments.reduce((s, p, i) => ((balances[i] ?? 0) > 0 ? s + p : s), 0));
-    const anyCleared = balances.some((b) => b <= 0);
-    budget = anyCleared ? Math.max(budget, required) : required;
+    const anyCleared = balances.some((b, i) => t > (starts[i] ?? 0) && b <= 0);
+    budget = anyCleared && !freshStart ? Math.max(budget, required) : required;
 
     const interest = balances.map((b, i) => round2(b * ((rates[i] ?? 0) / 12)));
     const owed = balances.map((b, i) => b + (interest[i] ?? 0));
     // The last payment of a part's term clears whatever is left, as a lender's final payment does,
     // so the pennies lost to rounding the level payment don't leave a balance behind.
-    const paid = owed.map((o, i) => (t === (termMonths[i] ?? 0) - 1 ? o : Math.min(o, payments[i] ?? 0)));
+    const paid = owed.map((o, i) => (t === (ends[i] ?? 0) - 1 ? o : Math.min(o, payments[i] ?? 0)));
     let remaining = owed.map((o, i) => o - (paid[i] ?? 0));
     // What's paid above the lender's payment because it was kept the same (not in a part's last month,
     // which clears whatever is left anyway). Lenders count it as an overpayment.
-    const kept = paid.map((p, i) => (keepPaying && t !== (termMonths[i] ?? 0) - 1 ? round2(Math.max(0, p - (lenderPayments[i] ?? 0))) : 0));
+    const kept = paid.map((p, i) => (keepPaying && t !== (ends[i] ?? 0) - 1 ? round2(Math.max(0, p - (lenderPayments[i] ?? 0))) : 0));
     kept.forEach((k, i) => {
       if (charged[i]) counted[i] = (counted[i] ?? 0) + k;
     });
@@ -288,9 +320,11 @@ export function simulate(scenario: Scenario): SimulationResult {
       partOverpayments: applied.map(round2),
       partPayments: payments.map((p, i) => ((owed[i] ?? 0) > 0 ? p : 0)),
       partRates: rates.slice(),
+      partInterest: interest.slice(),
     });
 
-    if (balances.every((b) => b <= 0)) {
+    // Paid off once every part has started and nothing is owed.
+    if (balances.every((b, i) => b <= 0 && t >= (starts[i] ?? 0))) {
       payoff = { year, month };
       break;
     }
@@ -304,12 +338,14 @@ export function simulate(scenario: Scenario): SimulationResult {
     totalPaid: round2(months.reduce((s, m) => s + m.payment + m.overpayment, 0)),
     totalOverpaid: round2(months.reduce((s, m) => s + m.overpayment, 0)),
     startingMonthlyPayment,
+    partStarts: starts,
+    startingBalances,
   };
 }
 
 function toYears(months: MonthRow[]): YearRow[] {
   const years = new Map<number, YearRow>();
-  for (const { partOverpaid: _, partOverpayments: _o, partPayments: __, partRates: ___, month: ____, ...m } of months) {
+  for (const { partOverpaid: _, partOverpayments: _o, partPayments: __, partRates: ___, partInterest: _i, month: ____, ...m } of months) {
     const row = years.get(m.year);
     if (!row) {
       years.set(m.year, { ...m, partBalances: m.partBalances.slice() });
@@ -350,7 +386,7 @@ export function partClearings(scenario: Scenario, result: SimulationResult): Par
   const parts = scenario.parts.filter((p) => p.amount > 0);
   const clearings: PartClearing[] = [];
   parts.forEach((_, i) => {
-    const at = result.months.findIndex((m) => (m.partBalances[i] ?? 0) <= 0);
+    const at = paidOffIndex(result, i);
     const row = result.months[at];
     if (!row || row.partBalances.every((b) => b <= 0)) return;
     const remaining = row.partBalances
@@ -369,3 +405,10 @@ export function partClearings(scenario: Scenario, result: SimulationResult): Par
   });
   return clearings.sort((a, b) => a.year * 12 + a.month - (b.year * 12 + b.month) || a.part - b.part);
 }
+
+/** The payment that pays off the part at `index` (among the parts with an amount), or -1 if none does. */
+export const paidOffIndex = (result: SimulationResult, index: number): number =>
+  result.months.findIndex((m, t) => t >= (result.partStarts[index] ?? 0) && (m.partBalances[index] ?? 0) <= 0);
+
+/** The first payment with anything owed, counted from the scenario's first (0): later if every part starts later. */
+export const firstOwed = (result: SimulationResult): number => (result.partStarts.length ? Math.min(...result.partStarts) : 0);

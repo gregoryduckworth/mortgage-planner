@@ -21,7 +21,7 @@ It runs on your own machine or home server. Your figures are saved to a JSON fil
 
 | Over the allowance, and the cheapest way round it | The Difference view, compared with the first plan |
 | --- | --- |
-| ![The Overpayments tab: a yearly overpayment as a card, then a box showing three years over the allowance on Part 3 with each year's charge, and three ways to avoid it ranked by cost, the cheapest marked](docs/screenshots/charges.png) | ![The chart's Difference view: how much less a plan overpaying £750 a month owes than the current plan, month by month, until both are paid off](docs/screenshots/difference.png) |
+| ![The Overpayments tab: a yearly overpayment as a card, then a box showing three years over the allowance on Part 3 with each year's charge, and three ways to avoid it ranked by cost: paying the charge (the cheapest), waiting, or moving the extra to Part 1, with the extra interest and later mortgage-free date that would mean and a Move it button](docs/screenshots/charges.png) | ![The chart's Difference view: how much less a plan overpaying £750 a month owes than the current plan, month by month, until both are paid off](docs/screenshots/difference.png) |
 
 | Each year opens up to show its monthly payments | The settings explained with your own figures |
 | --- | --- |

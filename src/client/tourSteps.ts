@@ -26,7 +26,7 @@ export const TOUR_STEPS: TourStep[] = [
     target: "part",
     tab: "mortgage",
     title: "Your mortgage",
-    body: "Enter what you owe at the first payment, the interest rate and the years left on the term. If your mortgage is split into parts on different deals, enter each one; Add part adds another.",
+    body: "Enter what you owe at the first payment, the interest rate and the years and months left on the term. If your mortgage is split into parts on different deals, enter each one; Add part adds another.",
   },
   {
     target: "part-extras",

@@ -148,6 +148,68 @@ describe("simulate, overpayments split by monthly payment", () => {
   });
 });
 
+describe("simulate, overpayments kept within the allowance", () => {
+  const charge = { untilMonth: 12, untilYear: 2030 };
+
+  it("fills a charged part up to its allowance, then the next highest rate", () => {
+    // A owes £90,000, so takes £9,000 of the £12,000; the other £3,000 goes to B.
+    const s = scenario({
+      allocation: "within-allowance",
+      parts: [part({ name: "A", amount: 90_000, annualRate: 0.05, termYears: 25, earlyRepaymentCharge: charge }), part({ name: "B", amount: 30_000, annualRate: 0.04, termYears: 25 })],
+      overpayments: [overpayment({ frequency: "one-off", amount: 12_000, fromMonth: 3 })],
+    });
+
+    expect(simulate(s).months[2]?.partOverpaid).toEqual([9_000, 3_000]);
+  });
+
+  it("counts what's already been paid this year against the allowance", () => {
+    // £6,000 in March and £6,000 in September: A has £3,000 of room left in September.
+    const s = scenario({
+      allocation: "within-allowance",
+      parts: [part({ name: "A", amount: 90_000, annualRate: 0.05, termYears: 25, earlyRepaymentCharge: charge }), part({ name: "B", amount: 30_000, annualRate: 0.04, termYears: 25 })],
+      overpayments: [overpayment({ frequency: "one-off", amount: 6_000, fromMonth: 3 }), overpayment({ frequency: "one-off", amount: 6_000, fromMonth: 9 })],
+    });
+
+    expect(simulate(s).months[8]?.partOverpaid).toEqual([3_000, 3_000]);
+  });
+
+  it("shares one allowance across the mortgage when it's counted that way", () => {
+    // 10% of the £90,000 owed in all is £9,000, which A (the only part with a charge) can take.
+    const s = scenario({
+      allocation: "within-allowance",
+      overpaymentAllowance: { share: 0.1, basis: "whole" },
+      parts: [part({ name: "A", amount: 45_000, annualRate: 0.05, termYears: 25, earlyRepaymentCharge: charge }), part({ name: "B", amount: 45_000, annualRate: 0.04, termYears: 25 })],
+      overpayments: [overpayment({ frequency: "one-off", amount: 12_000, fromMonth: 3 })],
+    });
+
+    expect(simulate(s).months[2]?.partOverpaid).toEqual([9_000, 3_000]);
+  });
+
+  it("pays the highest rate anyway when every part is at its allowance", () => {
+    const s = scenario({
+      allocation: "within-allowance",
+      parts: [part({ amount: 90_000, annualRate: 0.05, termYears: 25, earlyRepaymentCharge: charge })],
+      overpayments: [overpayment({ frequency: "one-off", amount: 12_000, fromMonth: 3 })],
+    });
+
+    expect(simulate(s).months[2]?.partOverpaid).toEqual([12_000]);
+  });
+
+  it("starts a new allowance each January", () => {
+    // £12,000 a year. A owes £90,000 at the start, so takes £9,000; on 1 January 2027 it owes
+    // £77,400 (a year's £3,600 of payments and the £9,000 off), so takes £7,740.
+    const s = scenario({
+      allocation: "within-allowance",
+      parts: [part({ name: "A", amount: 90_000, annualRate: 0, termYears: 25, earlyRepaymentCharge: charge }), part({ name: "B", amount: 30_000, annualRate: 0, termYears: 25 })],
+      overpayments: [overpayment({ amount: 12_000, fromMonth: 3, toYear: 2027 })],
+    });
+
+    const marches = simulate(s).months.filter((m) => m.month === 3).slice(0, 2);
+
+    expect(marches.map((m) => m.partOverpaid[0])).toEqual([9_000, 7_740]);
+  });
+});
+
 describe("simulate, a cleared part's payment with proportional allocation", () => {
   it("shares the cleared part's payment between the others by balance", () => {
     // At 0%: A pays £100 a month and clears after a year; B and C owe £10,800 and £21,600 by then.
@@ -288,6 +350,22 @@ describe("parseScenarioFile", () => {
 
     expect(parseScenarioFile(current)).toEqual(current);
   });
+
+  it.each([
+    { name: "whole years, as saved before months were added", term: { termYears: 25 } },
+    { name: "years and months", term: { termYears: 22, termMonths: 7 } },
+    { name: "months only", term: { termYears: 0, termMonths: 9 } },
+  ])("reads a part whose term is $name", ({ term }) => {
+    const file = { version: 2, compared: [], scenarios: [scenario({ parts: [part({ amount: 1_000, annualRate: 0.04, ...term })] })] };
+
+    expect(parseScenarioFile(file).scenarios[0]?.parts[0]).toMatchObject(term);
+  });
+
+  it("rejects a part with no term", () => {
+    const file = { version: 2, compared: [], scenarios: [scenario({ parts: [part({ amount: 1_000, annualRate: 0.04, termYears: 0, termMonths: 0 })] })] };
+
+    expect(() => parseScenarioFile(file)).toThrow("at least a month");
+  });
 });
 
 describe("partClearings", () => {
@@ -403,6 +481,15 @@ describe("simulate, edge cases", () => {
     const result = simulate(scenario({ parts: [] }));
 
     expect(result.payoff).toBeNull();
+  });
+
+  it("pays a term of years and months over that many months", () => {
+    // 1 year 6 months at 0% is 18 payments of £100, the last in June 2027.
+    const s = scenario({ parts: [part({ amount: 1_800, annualRate: 0, termYears: 1, termMonths: 6 })] });
+
+    const result = simulate(s);
+
+    expect({ payment: result.startingMonthlyPayment, payoff: result.payoff }).toEqual({ payment: 100, payoff: { year: 2027, month: 6 } });
   });
 
   it("clears a part in the last month of its term despite penny rounding of the level payment", () => {

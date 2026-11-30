@@ -1,4 +1,4 @@
-import type { Part, Scenario } from "./schema.js";
+import { DEFAULT_ALLOWANCE, termLength, type Part, type Scenario } from "./schema.js";
 
 export interface MonthRow {
   /** Calendar year and month (1–12) of this payment. */
@@ -75,10 +75,55 @@ function proportional(amount: number, balances: number[], weights: number[]): nu
  * or in proportion to each part's balance or monthly payment. Never takes a part below zero;
  * returns what each part receives.
  */
-function allocate(amount: number, balances: number[], rates: number[], payments: number[], strategy: Scenario["allocation"]): number[] {
+/**
+ * How much more each part can be overpaid this year without an early repayment charge: `perPart`
+ * for each part (Infinity where no charge applies), and `shared` across all charged parts when the
+ * allowance is counted for the whole mortgage (Infinity otherwise).
+ */
+interface Room {
+  charged: boolean[];
+  perPart: number[];
+  shared: number;
+}
+
+/**
+ * Highest rate first, but a part with a charge takes no more than its room in the allowance; what's
+ * left goes on to the next part. If every part is full, the rest goes highest rate first anyway.
+ */
+function allocateWithinAllowance(amount: number, balances: number[], rates: number[], room: Room): number[] {
+  const applied = balances.map(() => 0);
+  const order = balances.map((_, i) => i).sort((a, b) => (rates[b] ?? 0) - (rates[a] ?? 0) || a - b);
+  let left = round2(amount);
+  let shared = room.shared;
+  for (const i of order) {
+    let space = balances[i] ?? 0;
+    if (room.charged[i]) space = Math.min(space, room.perPart[i] ?? Infinity, shared);
+    const take = round2(Math.max(0, Math.min(space, left)));
+    applied[i] = take;
+    left = round2(left - take);
+    if (room.charged[i]) shared -= take;
+  }
+  for (const i of order) {
+    if (left <= 0) break;
+    const take = round2(Math.min((balances[i] ?? 0) - (applied[i] ?? 0), left));
+    applied[i] = round2((applied[i] ?? 0) + take);
+    left = round2(left - take);
+  }
+  return applied;
+}
+
+function allocate(
+  amount: number,
+  balances: number[],
+  rates: number[],
+  payments: number[],
+  strategy: Scenario["allocation"],
+  room?: Room,
+): number[] {
   const total = balances.reduce((sum, b) => sum + b, 0);
   if (amount <= 0 || total <= 0) return balances.map(() => 0);
   if (amount >= total) return balances.slice();
+  if (strategy === "within-allowance" && room) return allocateWithinAllowance(amount, balances, rates, room);
   if (strategy === "by-balance") return proportional(amount, balances, balances);
   if (strategy === "by-payment") {
     const weights = balances.map((b, i) => (b > 0 ? (payments[i] ?? 0) : 0));
@@ -126,7 +171,7 @@ function rateChangeAt(part: Part, monthIndex: number): number | undefined {
  */
 export function simulate(scenario: Scenario): SimulationResult {
   const parts = scenario.parts.filter((p) => p.amount > 0);
-  const termMonths = parts.map((p) => p.termYears * 12);
+  const termMonths = parts.map(termLength);
   const horizon = Math.max(0, ...termMonths);
 
   const balances = parts.map((p) => p.amount);
@@ -142,6 +187,17 @@ export function simulate(scenario: Scenario): SimulationResult {
   let budget = startingMonthlyPayment;
 
   const months: MonthRow[] = [];
+
+  // For "within-allowance": what each part owed on 1 January (or at the start), and what's counted
+  // against its allowance so far this year, as the allowance check counts it.
+  const { share, basis } = scenario.overpaymentAllowance ?? DEFAULT_ALLOWANCE;
+  const chargeApplies = (i: number, year: number, month: number) => {
+    const erc = parts[i]?.earlyRepaymentCharge;
+    return !!erc && year * 12 + month <= erc.untilYear * 12 + erc.untilMonth;
+  };
+  let allowanceYear = -1;
+  let owedAtYearStart = balances.slice();
+  let counted = parts.map(() => 0);
   let payoff: SimulationResult["payoff"] = null;
 
   for (let t = 0; t < horizon; t++) {
@@ -149,6 +205,20 @@ export function simulate(scenario: Scenario): SimulationResult {
     const year = scenario.startYear + Math.floor(monthOfYear0 / 12);
     const month = (monthOfYear0 % 12) + 1;
     const opening = round2(balances.reduce((s, b) => s + b, 0));
+    if (year !== allowanceYear) {
+      allowanceYear = year;
+      owedAtYearStart = balances.slice();
+      counted = parts.map(() => 0);
+    }
+    const charged = parts.map((_, i) => chargeApplies(i, year, month));
+    const room = (): Room => ({
+      charged,
+      perPart: charged.map((c, i) => (c && basis === "per-part" ? Math.max(0, share * (owedAtYearStart[i] ?? 0) - (counted[i] ?? 0)) : Infinity)),
+      shared:
+        basis === "whole"
+          ? Math.max(0, share * owedAtYearStart.reduce((s, b) => s + b, 0) - counted.reduce((s, c, i) => (charged[i] ? s + c : s), 0))
+          : Infinity,
+    });
 
     parts.forEach((part, i) => {
       const newRate = rateChangeAt(part, t);
@@ -171,12 +241,18 @@ export function simulate(scenario: Scenario): SimulationResult {
     let extra = balances.map(() => 0);
     if (scenario.whenPartClears === "redirect") {
       const spare = budget - paid.reduce((s, p) => s + p, 0);
-      extra = allocate(round2(spare), remaining, rates, payments, scenario.allocation);
+      extra = allocate(round2(spare), remaining, rates, payments, scenario.allocation, room());
+      extra.forEach((e, i) => {
+        if (charged[i]) counted[i] = (counted[i] ?? 0) + e;
+      });
       remaining = remaining.map((r, i) => r - (extra[i] ?? 0));
       redirected = extra.reduce((s, e) => s + e, 0);
     }
 
-    const applied = allocate(overpaymentFor(scenario, year, month), remaining, rates, payments, scenario.allocation);
+    const applied = allocate(overpaymentFor(scenario, year, month), remaining, rates, payments, scenario.allocation, room());
+    applied.forEach((a, i) => {
+      if (charged[i]) counted[i] = (counted[i] ?? 0) + a;
+    });
     remaining.forEach((r, i) => {
       balances[i] = Math.max(0, round2(r - (applied[i] ?? 0)));
     });

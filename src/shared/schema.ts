@@ -14,7 +14,9 @@ export const PartSchema = z.object({
   name: z.string(),
   amount: z.number().nonnegative(),
   annualRate: z.number().min(0).max(1),
-  termYears: z.number().int().positive().max(50),
+  /** The term left at the first payment: whole years, plus `termMonths` (0 to 11) if it isn't whole years. */
+  termYears: z.number().int().min(0).max(50),
+  termMonths: z.number().int().min(0).max(11).optional(),
   rateChanges: z.array(RateChangeSchema),
   /**
    * The last month in which overpaying more than the yearly allowance costs an early repayment
@@ -32,7 +34,10 @@ export const PartSchema = z.object({
       rates: z.array(z.number().min(0).max(1)).min(1).max(10).optional(),
     })
     .optional(),
-});
+}).refine((p) => termLength(p) > 0, { message: "A part's term must be at least a month", path: ["termMonths"] });
+
+/** A part's term in months. */
+export const termLength = (part: { termYears: number; termMonths?: number | undefined }): number => part.termYears * 12 + (part.termMonths ?? 0);
 
 /**
  * An extra payment of `amount`, made:
@@ -74,9 +79,10 @@ export const ScenarioSchema = z.object({
   /**
    * Which parts overpayments (and redirected payments) pay down: the highest rate first, or every
    * part in proportion to its balance or to its monthly payment (how many lenders split an
-   * overpayment you don't direct).
+   * overpayment you don't direct), or the highest rate first while keeping each part with an early
+   * repayment charge within its yearly allowance ("within-allowance").
    */
-  allocation: z.enum(["highest-rate-first", "by-balance", "by-payment"]),
+  allocation: z.enum(["highest-rate-first", "by-balance", "by-payment", "within-allowance"]),
   /** "redirect": a cleared part's payment keeps going to the other parts. "stop": it stops. */
   whenPartClears: z.enum(["redirect", "stop"]),
   /** How much can be overpaid each year without a charge, while a part has an early repayment charge. */

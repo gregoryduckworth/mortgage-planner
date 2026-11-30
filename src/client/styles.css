@@ -536,18 +536,19 @@ body {
 
 .part-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
 }
 
-/* Narrow phones: the amount gets its own row so large balances aren't cut off */
-@media (max-width: 480px) {
-  .part-fields {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
+/* The term gets its own row, its years and months boxes lined up under the amount and rate */
+.field.term-field,
+.term-boxes {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+}
 
-  .part-fields > .field:first-child {
-    grid-column: 1 / -1;
-  }
+.term-field > .field-label {
+  grid-column: 1 / -1;
 }
 
 .field {
@@ -1687,4 +1688,28 @@ select.field-input {
   margin: 8px 0 0;
   font-size: 0.8125rem;
   color: var(--ink-2);
+}
+
+/* Moving the extra to the other parts: its impact, and a button to do it */
+
+.avoid-move {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.avoid-move p {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.avoid-move .button {
+  flex: none;
+}
+
+.within-note {
+  margin-top: 16px;
 }

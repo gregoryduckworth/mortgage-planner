@@ -39,28 +39,41 @@ describe("chargeAdvice", () => {
     expect(adviceFor(scenario({}, annualRate))?.best).toBe(best);
   });
 
-  it("suggests the highest-rate part with no charge, and costs the interest it gives up", () => {
-    // A is at 5%. Paying the £2,000 into C at 4% instead gives up 1% for 10 months: £16.67.
+  it("works out moving the extra to a part with no charge by running the plan that way", () => {
+    // A (5%) keeps to its £10,000 allowance and the other £2,000 goes to B, so no charge is due.
     const s = scenario();
-    s.parts.push(part({ name: "B", amount: 50_000, annualRate: 0.03 }), part({ name: "C", amount: 50_000, annualRate: 0.04 }));
+    s.parts.push(part({ name: "B", amount: 50_000, annualRate: 0.04 }));
 
-    expect(adviceFor(s)).toMatchObject({ freePart: 2, otherPartCost: 16.67, best: "other-part" });
+    expect(adviceFor(s)?.move).toMatchObject({ receivers: [1], charges: 0 });
   });
 
-  it("doesn't suggest another part when that would cost more than the charge", () => {
-    // At 0%, B gives up 20% for 10 months on £2,000: £333.33, more than the £100 charge.
-    const s = scenario({}, 0.2);
-    s.parts.push(part({ name: "B", amount: 50_000 }));
+  it("shows moving the extra to a lower rate can cost more than the charge", () => {
+    // Nothing later pays A back down, so B's 1% lower rate costs about £1,000 over the years, far
+    // more than the £100 charge; waiting (£83.33 of interest) is cheapest.
+    const s = scenario();
+    s.parts.push(part({ name: "B", amount: 50_000, annualRate: 0.04 }));
 
-    expect(adviceFor(s)).toMatchObject({ freePart: 1, otherPartCost: 333.33, best: "pay" });
+    const advice = adviceFor(s);
+
+    expect({ costsMore: (advice?.move?.interestChange ?? 0) > (advice?.charge ?? 0), best: advice?.best }).toEqual({ costsMore: true, best: "wait" });
   });
 
-  it("doesn't suggest another part when the allowance is for the whole mortgage", () => {
-    const s = scenario({ overpaymentAllowance: { share: 0.1, basis: "whole" } });
-    s.parts[0]!.amount = 80_000;
-    s.parts.push(part({ name: "B", amount: 20_000 }));
+  it("picks moving the extra when the other part's rate is as high", () => {
+    const s = scenario();
+    s.parts.push(part({ name: "B", amount: 50_000, annualRate: 0.05 }));
 
-    expect(adviceFor(s)).toMatchObject({ freePart: null, otherPartCost: null });
+    expect(adviceFor(s)?.best).toBe("move");
+  });
+
+  it("doesn't suggest moving the extra when there's nowhere else for it to go", () => {
+    expect(adviceFor(scenario())?.move).toBeNull();
+  });
+
+  it("doesn't suggest moving the extra when the plan already keeps to the allowance", () => {
+    const s = scenario({ allocation: "within-allowance" });
+    s.parts.push(part({ name: "B", amount: 50_000, annualRate: 0.04 }));
+
+    expect(allowanceBreaches(s, simulate(s))).toEqual([]);
   });
 
   it("gives no advice when the charge's rates aren't set", () => {

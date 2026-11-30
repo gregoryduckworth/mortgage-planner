@@ -3,6 +3,7 @@ import { allowanceBreaches, chargeYears, type AllowanceBreach } from "../../shar
 import { chargeAdvice, type ChargeAdvice } from "../../shared/avoidCharge.js";
 import {
   DEFAULT_ALLOWANCE,
+  termLength,
   type EarlyRepaymentCharge,
   type Overpayment,
   type OverpaymentAllowance,
@@ -111,6 +112,12 @@ const ALLOCATION_OPTIONS: Choice<Scenario["allocation"]>[] = [
     value: "by-payment",
     label: "Every part, by its monthly payment",
     description: "Split in proportion to each part's monthly payment. Some lenders do this when you don't say which part an overpayment is for.",
+  },
+  {
+    value: "within-allowance",
+    label: "The highest-rate part first, within the allowance",
+    description:
+      "As above, but a part with an early repayment charge takes no more than its yearly allowance; the rest goes to the next highest rate, so no charge is due.",
   },
 ];
 
@@ -278,7 +285,21 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
           <button type="button" className="button" onClick={addOverpayment}>
             Add overpayment
           </button>
-          {breaches.length > 0 && <ChargeSummary breaches={breaches} advice={advice} scenario={scenario} movedPayments={movedPayments} />}
+          {breaches.length > 0 && (
+            <ChargeSummary
+              breaches={breaches}
+              advice={advice}
+              scenario={scenario}
+              movedPayments={movedPayments}
+              onMove={() => set("allocation", "within-allowance")}
+            />
+          )}
+          {breaches.length === 0 && hasCharge && scenario.allocation === "within-allowance" && scenario.overpayments.length > 0 && (
+            <p className="hint within-note">
+              Each part with an early repayment charge is kept within its yearly allowance; anything over goes to the next highest
+              rate. You can change this in Payment settings.
+            </p>
+          )}
         </div>
       </div>
       <div role="tabpanel" id="editor-panel-settings" aria-labelledby="editor-tab-settings" hidden={tab !== "settings"} className="editor-panel">
@@ -288,7 +309,7 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
               name={`allocation-${scenario.id}`}
               label="Overpayments pay off"
               value={scenario.allocation}
-              options={ALLOCATION_OPTIONS}
+              options={ALLOCATION_OPTIONS.filter((o) => o.value !== "within-allowance" || hasCharge || scenario.allocation === o.value)}
               onChange={(v) => set("allocation", v)}
             />
             <div className="field">
@@ -370,7 +391,8 @@ interface PartRowProps {
 }
 
 function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onChange, onRemove }: PartRowProps) {
-  const termMonths = part.termYears * 12;
+  const termMonths = termLength(part);
+  const termId = useId();
   const erc = part.earlyRepaymentCharge;
   /** Charges usually last until the deal ends: the month before the first rate change, or five years in. */
   const addCharge = () => {
@@ -403,7 +425,16 @@ function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onCha
         <div className="part-fields">
           <NumberField label="Amount" prefix="£" value={part.amount} onChange={(v) => onChange({ amount: v })} />
           <NumberField label="Rate" suffix="%" scale={100} max={100} value={part.annualRate} onChange={(v) => onChange({ annualRate: v })} className="field-narrow" />
-          <NumberField label="Term" suffix="years" integer min={1} max={50} value={part.termYears} onChange={(v) => onChange({ termYears: v })} className="field-narrow" />
+          {/* Either box can be 0, but not both: a term is at least a month. */}
+          <div className="field term-field" role="group" aria-labelledby={termId}>
+            <span id={termId} className="field-label">
+              Term
+            </span>
+            <div className="term-boxes">
+              <NumberField label="Years" hideLabel suffix="years" integer min={part.termMonths ? 0 : 1} max={50} value={part.termYears} onChange={(v) => onChange({ termYears: v })} />
+              <NumberField label="Months" hideLabel suffix="months" integer min={part.termYears ? 0 : 1} max={11} value={part.termMonths ?? 0} onChange={(v) => onChange({ termMonths: v })} />
+            </div>
+          </div>
         </div>
 
         {part.rateChanges.length > 0 && (
@@ -414,7 +445,7 @@ function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onCha
                 <NumberField label="New rate" suffix="%" scale={100} max={100} value={c.annualRate} onChange={(v) => setChange(c.id, { annualRate: v })} className="field-narrow" />
                 {c.afterMonths >= termMonths ? (
                   <p className="rule-warning" role="status">
-                    This is after the {part.termYears}-year term ends, so it never applies.
+                    The term ends after {duration(termMonths)}, so this never applies.
                   </p>
                 ) : (
                   part.rateChanges.findIndex((x) => x.afterMonths === c.afterMonths) < part.rateChanges.indexOf(c) && (
@@ -698,7 +729,7 @@ function ClearingInfo({ scenario }: { scenario: Scenario }) {
               <li key={c.part}>
                 <strong>{monthYear(c, "short")}:</strong> {name(c.part)} is paid off.{" "}
                 {redirect
-                  ? scenario.allocation === "highest-rate-first"
+                  ? scenario.allocation === "highest-rate-first" || scenario.allocation === "within-allowance"
                     ? `Its payment moves to ${name(c.remaining[0] ?? 0)}${c.remaining.length > 1 ? ", the highest rate left" : ""}.`
                     : `Its payment is shared between ${listNames(c.remaining.map(name))}.`
                   : `Your monthly payment drops from ${money(c.paymentBefore, true)} to ${money(c.paymentAfter, true)}.`}
@@ -729,11 +760,14 @@ function ChargeSummary({
   advice,
   scenario,
   movedPayments,
+  onMove,
 }: {
   breaches: AllowanceBreach[];
   advice: ChargeAdvice | null;
   scenario: Scenario;
   movedPayments: boolean;
+  /** Switches the plan to keeping each part within its allowance. */
+  onMove: () => void;
 }) {
   const titleId = useId();
   const parts = scenario.parts.filter((p) => p.amount > 0);
@@ -748,13 +782,17 @@ function ChargeSummary({
 
   const options = advice
     ? [
-        ...(advice.freePart !== null && advice.otherPartCost !== null
+        ...(advice.move
           ? [
               {
-                id: "other-part",
-                label: `Pay the extra into ${name(advice.freePart)}`,
-                cost: advice.otherPartCost > 0 ? `About ${money(advice.otherPartCost)} less interest saved` : "No cost",
-                value: advice.otherPartCost,
+                id: "move",
+                label: `Move the extra to ${listNames(advice.move.receivers.map(name)) || "the other parts"}`,
+                cost: `${
+                  Math.abs(advice.move.interestChange) < 0.5
+                    ? "No change in interest"
+                    : `About ${money(Math.abs(advice.move.interestChange))} ${advice.move.interestChange > 0 ? "more" : "less"} interest`
+                }, ${advice.move.charges > 0 ? `about ${money(advice.move.charges)} in charges` : "no charges"}`,
+                value: advice.move.interestChange + advice.move.charges,
               },
             ]
           : []),
@@ -818,6 +856,23 @@ function ChargeSummary({
                   {i === 0 && <span className="avoid-badge">Cheapest</span>}
                 </span>
                 <span className="avoid-cost">{o.cost}</span>
+                {o.id === "move" && advice.move && (
+                  <div className="avoid-move">
+                    <p>
+                      {onePart !== null ? `${name(onePart)} stays` : "Each part with a charge stays"} within its allowance every
+                      year, and the rest goes to the next highest rate.{" "}
+                      {advice.move.payoff &&
+                        (advice.move.payoffChange === 0
+                          ? `You'd still be mortgage-free in ${monthYear(advice.move.payoff)}.`
+                          : `You'd be mortgage-free in ${monthYear(advice.move.payoff)}, ${duration(Math.abs(advice.move.payoffChange))} ${
+                              advice.move.payoffChange > 0 ? "later" : "sooner"
+                            }.`)}
+                    </p>
+                    <button type="button" className="button button-small" onClick={onMove}>
+                      Move it
+                    </button>
+                  </div>
+                )}
               </li>
             ))}
           </ol>
@@ -827,11 +882,11 @@ function ChargeSummary({
               <li>
                 <strong>Keep to the allowance:</strong> the Allowance column is the most you can overpay each year without a charge.
               </li>
-              {advice.freePart !== null && (
+              {advice.move && (
                 <li>
-                  <strong>Pay the extra into {name(advice.freePart)}:</strong> it has no early repayment charge, so ask your lender to
-                  put the extra there. At its lower rate it saves less interest until the charge ends, when overpayments can go back
-                  to the part with the charge. The planner can't send a payment to one part, so this isn't in the figures above.
+                  <strong>Move the extra:</strong> the plan is run again with overpayments set to keep each part within its allowance,
+                  and compared with the plan as it is. Move it switches your plan to that setting (Payment settings). Ask your lender
+                  to put each payment into the right part.
                 </li>
               )}
               <li>

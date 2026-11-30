@@ -13,6 +13,7 @@ import {
   type Scenario,
 } from "../../shared/schema.js";
 import { rateAt, usesRates } from "../../shared/rates.js";
+import { startProblem, termLeft, withTermFromStart, withTermsFromStarts, type Started } from "../../shared/term.js";
 import { monthlyPayment, partClearings, simulate, type SimulationResult } from "../../shared/simulate.js";
 import { paymentCount, switchType, type SwitchRun } from "../../shared/overpayments.js";
 import { duration, money, monthYear, monthsBetween, newId } from "../format.js";
@@ -274,7 +275,7 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
             label="First payment"
             month={scenario.startMonth}
             year={scenario.startYear}
-            onChange={(month, year) => onChange({ ...scenario, startMonth: month, startYear: year })}
+            onChange={(month, year) => onChange(withTermsFromStarts({ ...scenario, startMonth: month, startYear: year }))}
           />
         </div>
 
@@ -426,6 +427,79 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
   );
 }
 
+/**
+ * A part's term left at the first payment: entered as years and months, or worked out from when its
+ * payments started and its original term, for a mortgage taken out a while ago.
+ */
+function TermField({ part, scenario, onChange }: { part: Part; scenario: Scenario; onChange: (p: Partial<Part>) => void }) {
+  const titleId = useId();
+  const startedTitleId = useId();
+  const { startMonth: month, startYear: year } = scenario;
+  const firstPayment = monthYear({ month, year });
+  const started = part.started;
+  const setStarted = (next: Started) => onChange(withTermFromStart({ ...part, started: next }, month, year));
+  if (!started) {
+    return (
+      // Either box can be 0, but not both: a term is at least a month.
+      <div className="field term-field" role="group" aria-labelledby={titleId}>
+        <span id={titleId} className="field-label">
+          Term left
+        </span>
+        <div className="term-boxes">
+          <NumberField label="Years" hideLabel suffix="years" integer min={part.termMonths ? 0 : 1} max={50} value={part.termYears} onChange={(v) => onChange({ termYears: v })} />
+          <NumberField label="Months" hideLabel suffix="months" integer min={part.termYears ? 0 : 1} max={11} value={part.termMonths ?? 0} onChange={(v) => onChange({ termMonths: v })} />
+        </div>
+        <button
+          type="button"
+          className="link-button term-switch"
+          onClick={() => {
+            // Start from a mortgage whose term ends when this one does, taken out today.
+            setStarted({ month, year, termYears: part.termYears, termMonths: part.termMonths || undefined });
+          }}
+        >
+          Work it out from when it started
+        </button>
+      </div>
+    );
+  }
+
+  const problem = startProblem(started, month, year);
+  const left = termLeft(started, month, year);
+  return (
+    <div className="term-started">
+      <MonthYearField label="Payments started" month={started.month} year={started.year} onChange={(m, y) => setStarted({ ...started, month: m, year: y })} />
+      <div className="field term-field" role="group" aria-labelledby={startedTitleId}>
+        <span id={startedTitleId} className="field-label">
+          Original term
+        </span>
+        <div className="term-boxes">
+          <NumberField label="Original years" hideLabel suffix="years" integer min={0} max={50} value={started.termYears} onChange={(v) => setStarted({ ...started, termYears: v })} />
+          <NumberField
+            label="Original months"
+            hideLabel
+            suffix="months"
+            integer
+            min={0}
+            max={11}
+            value={started.termMonths ?? 0}
+            onChange={(v) => setStarted({ ...started, termMonths: v || undefined })}
+          />
+        </div>
+      </div>
+      <p className={problem ? "term-left rule-warning" : "term-left"} role="status">
+        {problem === "after"
+          ? `That's after the first payment here, in ${firstPayment}. The term left stays at ${duration(termLength(part))}.`
+          : problem === "ended"
+            ? `That term ended before the first payment here, in ${firstPayment}. The term left stays at ${duration(termLength(part))}.`
+            : `That leaves ${duration(left)} from the first payment here, in ${firstPayment}.`}
+      </p>
+      <button type="button" className="link-button term-switch" onClick={() => onChange({ started: undefined })}>
+        Enter the term left instead
+      </button>
+    </div>
+  );
+}
+
 interface PartRowProps {
   part: Part;
   /** The part the setup tour points at. */
@@ -458,7 +532,6 @@ function PartRow({ part, inTour = false, scenario, result, index, canRemove, ope
     // Focus stays on the open/close control, which sits in the same place either way.
     (open ? closeRef.current : summaryRef.current)?.focus({ preventScroll: true });
   }, [open, focus]);
-  const termId = useId();
   const rateTitleId = useId();
   const chargeTitleId = useId();
   const changesTitleId = useId();
@@ -521,16 +594,7 @@ function PartRow({ part, inTour = false, scenario, result, index, canRemove, ope
       <div className="part-body" id={bodyId}>
         <div className="part-fields">
           <NumberField label="Amount" prefix="£" value={part.amount} onChange={(v) => onChange({ amount: v })} />
-          {/* Either box can be 0, but not both: a term is at least a month. */}
-          <div className="field term-field" role="group" aria-labelledby={termId}>
-            <span id={termId} className="field-label">
-              Term
-            </span>
-            <div className="term-boxes">
-              <NumberField label="Years" hideLabel suffix="years" integer min={part.termMonths ? 0 : 1} max={50} value={part.termYears} onChange={(v) => onChange({ termYears: v })} />
-              <NumberField label="Months" hideLabel suffix="months" integer min={part.termYears ? 0 : 1} max={11} value={part.termMonths ?? 0} onChange={(v) => onChange({ termMonths: v })} />
-            </div>
-          </div>
+          <TermField part={part} scenario={scenario} onChange={onChange} />
         </div>
 
         <section className="part-section" aria-labelledby={rateTitleId} data-tour={inTour ? "part-extras" : undefined}>

@@ -28,6 +28,13 @@ export const PartSchema = z.object({
   termMonths: z.number().int().min(0).max(11).optional(),
   rateChanges: z.array(RateChangeSchema),
   /**
+   * When the part's payments started and the term it was taken over, for a mortgage that began
+   * before the first payment here. termYears/termMonths are then worked out from them.
+   */
+  started: z
+    .object({ month: Month, year: z.number().int(), termYears: z.number().int().min(0).max(50), termMonths: z.number().int().min(0).max(11).optional() })
+    .optional(),
+  /**
    * The last month in which overpaying more than the yearly allowance costs an early repayment
    * charge, usually the end of a fixed or tracker deal. No charge applies if it isn't set.
    */

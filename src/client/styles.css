@@ -1672,11 +1672,11 @@ select.field-input {
 
 /* Moving the extra to the other parts: its impact, and a button to do it */
 
+/* Moving the extra: what it does, when to pay each part, then the button to do it */
 .avoid-move {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  justify-items: start;
+  gap: 10px;
   margin-top: 6px;
 }
 
@@ -1692,6 +1692,49 @@ select.field-input {
 
 .within-note {
   margin-top: 16px;
+}
+
+.within-note > p {
+  margin: 0;
+}
+
+/* Steps to give the lender: when, how much, and to which part */
+.pay-steps {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.within-note .pay-steps {
+  margin-top: 10px;
+}
+
+.pay-steps-title {
+  margin: 0 0 4px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.pay-steps ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.pay-steps li + li {
+  margin-top: 2px;
+}
+
+.pay-steps strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.pay-steps > p {
+  margin: 6px 0 0;
+}
+
+.pay-steps .link-button {
+  margin-top: 4px;
+  font-size: inherit;
 }
 
 /* An open part: its amount and term, then a section each for its rate, early repayment charge and

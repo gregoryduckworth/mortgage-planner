@@ -17,6 +17,8 @@ export interface MonthRow {
    * payments moved from parts already paid off. Lenders count both against an overpayment allowance.
    */
   partOverpaid: number[];
+  /** The planned overpayments each part received this month, without moved or kept payments. */
+  partOverpayments: number[];
   /** Each part's own monthly payment this month (0 once it's paid off), as the lender sets it. */
   partPayments: number[];
   /** Each part's interest rate this month. */
@@ -283,6 +285,7 @@ export function simulate(scenario: Scenario): SimulationResult {
       closing: round2(balances.reduce((s, b) => s + b, 0)),
       partBalances: balances.slice(),
       partOverpaid: applied.map((a, i) => round2(a + (extra[i] ?? 0) + (kept[i] ?? 0))),
+      partOverpayments: applied.map(round2),
       partPayments: payments.map((p, i) => ((owed[i] ?? 0) > 0 ? p : 0)),
       partRates: rates.slice(),
     });
@@ -306,7 +309,7 @@ export function simulate(scenario: Scenario): SimulationResult {
 
 function toYears(months: MonthRow[]): YearRow[] {
   const years = new Map<number, YearRow>();
-  for (const { partOverpaid: _, partPayments: __, partRates: ___, month: ____, ...m } of months) {
+  for (const { partOverpaid: _, partOverpayments: _o, partPayments: __, partRates: ___, month: ____, ...m } of months) {
     const row = years.get(m.year);
     if (!row) {
       years.set(m.year, { ...m, partBalances: m.partBalances.slice() });

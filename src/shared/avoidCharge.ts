@@ -1,6 +1,7 @@
 import { allowanceBreaches, type AllowanceBreach } from "./allowance.js";
 import type { Scenario } from "./schema.js";
 import { rateAt } from "./rates.js";
+import { overpaymentSchedule, type PaymentSchedule } from "./schedule.js";
 import { simulate } from "./simulate.js";
 
 /** What moving the extra to the other parts would do, worked out by running the plan that way. */
@@ -14,6 +15,8 @@ export interface MoveImpact {
   /** When the mortgage would be paid off, and how many months later (positive) or sooner than now. */
   payoff: { year: number; month: number } | null;
   payoffChange: number;
+  /** Which part to send each overpayment to, and when to switch, to keep within the allowances. */
+  schedule: PaymentSchedule | null;
 }
 
 /** What the options for avoiding an early repayment charge would cost, from a scenario's own figures. */
@@ -68,6 +71,7 @@ export function moveImpact(scenario: Scenario, charge: number, overYears: Readon
     interestChange: round2(after.totalInterest - before.totalInterest),
     payoff: after.payoff,
     payoffChange: before.payoff && after.payoff ? monthsApart(before.payoff, after.payoff) : 0,
+    schedule: overpaymentSchedule(moved, after),
   };
 }
 

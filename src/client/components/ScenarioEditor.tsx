@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { allowanceBreaches, chargeYears, typicalRates, type AllowanceBreach } from "../../shared/allowance.js";
 import { chargeAdvice, type ChargeAdvice } from "../../shared/avoidCharge.js";
+import { overpaymentSchedule, type PaymentSchedule } from "../../shared/schedule.js";
 import {
   DEFAULT_ALLOWANCE,
   termLength,
@@ -202,6 +203,12 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
   const allowance = scenario.overpaymentAllowance ?? DEFAULT_ALLOWANCE;
   const setAllowance = (next: Partial<OverpaymentAllowance>) => set("overpaymentAllowance", { ...allowance, ...next });
   const result = useMemo(() => simulate(scenario), [scenario]);
+  const counted = scenario.parts.filter((p) => p.amount > 0);
+  // Where to send each overpayment, for a plan that keeps parts within their allowance.
+  const schedule = useMemo(
+    () => (scenario.allocation === "within-allowance" ? overpaymentSchedule(scenario, result) : null),
+    [scenario, result],
+  );
   const uses = usesRates(scenario);
   // A payment can only be worked out again if a part's rate can change: a deal that ends, a tracker or
   // variable rate, or a rate change.
@@ -323,10 +330,13 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
             />
           )}
           {breaches.length === 0 && hasCharge && scenario.allocation === "within-allowance" && scenario.overpayments.length > 0 && (
-            <p className="hint within-note">
-              Each part with an early repayment charge is kept within its yearly allowance; anything over goes to the next highest
-              rate. You can change this in Payment settings.
-            </p>
+            <div className="hint within-note">
+              <p>
+                Each part with an early repayment charge is kept within its yearly allowance; anything over goes to the next highest
+                rate. Ask your lender to put each overpayment where it's shown below. You can change this in Payment settings.
+              </p>
+              {schedule && <PaymentSteps schedule={schedule} name={(i) => counted[i]?.name || `Part ${i + 1}`} />}
+            </div>
           )}
         </div>
       </div>
@@ -906,6 +916,53 @@ function ClearingInfo({ scenario }: { scenario: Scenario }) {
   );
 }
 
+const SHOWN_STEPS = 6;
+
+/** "Jan to May 2026", or "Jul 2026 to May 2027" across a year end. */
+function monthRange(from: { year: number; month: number }, to: { year: number; month: number }): string {
+  if (from.year !== to.year) return `${monthYear(from, "short")} to ${monthYear(to, "short")}`;
+  return `${new Date(from.year, from.month - 1, 1).toLocaleDateString("en-GB", { month: "short" })} to ${monthYear(to, "short")}`;
+}
+
+/**
+ * Where to send each overpayment while a charge applies, as steps to give the lender: when, how much,
+ * and to which part, then where it goes once every charge has ended. Long lists show the first few.
+ */
+function PaymentSteps({ schedule, name }: { schedule: PaymentSchedule; name: (i: number) => string }) {
+  const [all, setAll] = useState(false);
+  const steps = schedule.runs.map((run) => {
+    const each = run.months > 1 ? " a month" : "";
+    const sends = run.parts.map((i) => {
+      const amount = run.amounts[i] ?? 0;
+      return `${money(amount, !Number.isInteger(amount))}${each} to ${name(i)}`;
+    });
+    return { key: `${run.from.year}-${run.from.month}`, when: run.months > 1 ? monthRange(run.from, run.to) : monthYear(run.from, "short"), what: listNames(sends) };
+  });
+  const shown = all ? steps : steps.slice(0, SHOWN_STEPS);
+  return (
+    <div className="pay-steps">
+      <p className="pay-steps-title">When to pay each part</p>
+      <ul>
+        {shown.map((step) => (
+          <li key={step.key}>
+            <strong>{step.when}:</strong> {step.what}.
+          </li>
+        ))}
+      </ul>
+      {steps.length > SHOWN_STEPS && (
+        <button type="button" className="link-button" onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : `Show all ${steps.length}`}
+        </button>
+      )}
+      {schedule.after && (
+        <p>
+          From {monthYear(schedule.after.from, "short")} there's no charge, so the overpayment can all go to {listNames(schedule.after.parts.map(name))}.
+        </p>
+      )}
+    </div>
+  );
+}
+
 const SHOWN_YEARS = 6;
 
 /**
@@ -1025,6 +1082,7 @@ function ChargeSummary({
                               advice.move.payoffChange > 0 ? "later" : "sooner"
                             }.`)}
                     </p>
+                    {advice.move.schedule && <PaymentSteps schedule={advice.move.schedule} name={name} />}
                     <button type="button" className="button button-small" onClick={onMove}>
                       Move it
                     </button>

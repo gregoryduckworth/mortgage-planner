@@ -28,11 +28,17 @@ export const PartSchema = z.object({
   termMonths: z.number().int().min(0).max(11).optional(),
   rateChanges: z.array(RateChangeSchema),
   /**
-   * When the part's payments started and the term it was taken over, for a mortgage that began
-   * before the first payment here. termYears/termMonths are then worked out from them.
+   * When the part's payments started, for a mortgage that began before the first payment here, and
+   * the term it was taken over. Once that term is entered, the part's termYears/termMonths are worked
+   * out from them; until then, the term left stays as entered.
    */
   started: z
-    .object({ month: Month, year: z.number().int(), termYears: z.number().int().min(0).max(50), termMonths: z.number().int().min(0).max(11).optional() })
+    .object({
+      month: Month,
+      year: z.number().int(),
+      termYears: z.number().int().min(0).max(50).optional(),
+      termMonths: z.number().int().min(0).max(11).optional(),
+    })
     .optional(),
   /**
    * The last month in which overpaying more than the yearly allowance costs an early repayment

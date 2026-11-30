@@ -86,10 +86,10 @@ export function RateNow({ scenario, part }: { scenario: Scenario; part: Part }) 
   );
 }
 
-const DEAL_NAMES: Record<RateType, { end: string; until: string }> = {
-  fixed: { end: "At the end of the fixed rate", until: "Fixed until" },
-  tracker: { end: "At the end of the tracker", until: "Tracker until" },
-  variable: { end: "At the end of the discount", until: "Discount until" },
+const DEAL_NAMES: Record<RateType, { end: string; until: string; for: string }> = {
+  fixed: { end: "At the end of the fixed rate", until: "Fixed until", for: "Fixed for" },
+  tracker: { end: "At the end of the tracker", until: "Tracker until", for: "Tracker for" },
+  variable: { end: "At the end of the discount", until: "Discount until", for: "Discount for" },
 };
 
 /**
@@ -128,10 +128,47 @@ export function DealEndChoice({
       </div>
       {end && (
         <div className="deal-until">
-          <MonthYearField label={names.until} month={end.month} year={end.year} onChange={(month, year) => onChange({ dealEnd: { month, year } })} />
+          {part.started && monthsBetween(part.started, end) >= 0 ? (
+            <DealLength started={part.started} end={end} label={names.for} onChange={(dealEnd) => onChange({ dealEnd })} />
+          ) : (
+            <MonthYearField label={names.until} month={end.month} year={end.year} onChange={(month, year) => onChange({ dealEnd: { month, year } })} />
+          )}
         </div>
       )}
     </>
+  );
+}
+
+/** A deal entered as how long it lasts from when the part's payments started, such as "Fixed for 5 years", with the month it ends. */
+function DealLength({
+  started,
+  end,
+  label,
+  onChange,
+}: {
+  started: { month: number; year: number };
+  end: { month: number; year: number };
+  label: string;
+  onChange: (end: { month: number; year: number }) => void;
+}) {
+  const id = useId();
+  const length = monthsBetween(started, end) + 1;
+  const years = Math.floor(length / 12);
+  const months = length % 12;
+  const setLength = (next: number) => onChange(addMonths(started.month, started.year, next - 1));
+  return (
+    <div className="field term-field deal-length" role="group" aria-labelledby={id}>
+      <span id={id} className="field-label">
+        {label}
+      </span>
+      <div className="term-boxes">
+        <NumberField label={`${label} years`} hideLabel suffix="years" integer min={months ? 0 : 1} max={50} value={years} onChange={(v) => setLength(v * 12 + months)} />
+        <NumberField label={`${label} months`} hideLabel suffix="months" integer min={years ? 0 : 1} max={11} value={months} onChange={(v) => setLength(years * 12 + v)} />
+      </div>
+      <p className="term-left">
+        From {monthYear(started)}, so until {monthYear(end)}.
+      </p>
+    </div>
   );
 }
 

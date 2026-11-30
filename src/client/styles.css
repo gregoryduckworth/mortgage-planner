@@ -1936,3 +1936,24 @@ select.field-input {
 .term-switch {
   justify-self: start;
 }
+
+/* The term left, worked out from the start: a value in the field's place, not a box to type in */
+.term-left-field {
+  grid-column: 1 / -1;
+}
+
+.term-left-value {
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.term-started > .term-left {
+  margin-top: -8px;
+}
+
+/* A deal's length from the start lines its boxes up like the term's */
+.field.deal-length {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  column-gap: 12px;
+}

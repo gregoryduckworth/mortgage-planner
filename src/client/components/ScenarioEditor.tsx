@@ -13,7 +13,7 @@ import {
   type Scenario,
 } from "../../shared/schema.js";
 import { rateAt, usesRates } from "../../shared/rates.js";
-import { startProblem, termLeft, withTermFromStart, withTermsFromStarts, type Started } from "../../shared/term.js";
+import { originalTerm, startProblem, termLeft, withTermFromStart, withTermsFromStarts, type Started } from "../../shared/term.js";
 import { monthlyPayment, partClearings, simulate, type SimulationResult } from "../../shared/simulate.js";
 import { paymentCount, switchType, type SwitchRun } from "../../shared/overpayments.js";
 import { duration, money, monthYear, monthsBetween, newId } from "../format.js";
@@ -438,6 +438,10 @@ function TermField({ part, scenario, onChange }: { part: Part; scenario: Scenari
   const firstPayment = monthYear({ month, year });
   const started = part.started;
   const setStarted = (next: Started) => onChange(withTermFromStart({ ...part, started: next }, month, year));
+  // A start saved before its original term was kept: take the term left as the original term.
+  useEffect(() => {
+    if (part.started && part.started.termYears === undefined) onChange(withTermFromStart(part, month, year));
+  });
   if (!started) {
     return (
       // Either box can be 0, but not both: a term is at least a month.
@@ -452,10 +456,8 @@ function TermField({ part, scenario, onChange }: { part: Part; scenario: Scenari
         <button
           type="button"
           className="link-button term-switch"
-          onClick={() => {
-            // Start from a mortgage whose term ends when this one does, taken out today.
-            setStarted({ month, year, termYears: part.termYears, termMonths: part.termMonths || undefined });
-          }}
+          // Starts as a mortgage taken out at the first payment here, over the term left.
+          onClick={() => onChange({ started: { month, year, termYears: part.termYears, termMonths: part.termMonths || undefined } })}
         >
           Work it out from when it started
         </button>
@@ -463,8 +465,9 @@ function TermField({ part, scenario, onChange }: { part: Part; scenario: Scenari
     );
   }
 
-  const problem = startProblem(started, month, year);
-  const left = termLeft(started, month, year);
+  const problem = startProblem(part, started, month, year);
+  const left = termLeft(part, started, month, year);
+  const original = originalTerm(part, started);
   return (
     <div className="term-started">
       <MonthYearField label="Payments started" month={started.month} year={started.year} onChange={(m, y) => setStarted({ ...started, month: m, year: y })} />
@@ -473,7 +476,16 @@ function TermField({ part, scenario, onChange }: { part: Part; scenario: Scenari
           Original term
         </span>
         <div className="term-boxes">
-          <NumberField label="Original years" hideLabel suffix="years" integer min={0} max={50} value={started.termYears} onChange={(v) => setStarted({ ...started, termYears: v })} />
+          <NumberField
+            label="Original years"
+            hideLabel
+            suffix="years"
+            integer
+            min={0}
+            max={50}
+            value={Math.floor(original / 12)}
+            onChange={(v) => setStarted({ ...started, termYears: v, termMonths: original % 12 || undefined })}
+          />
           <NumberField
             label="Original months"
             hideLabel
@@ -481,17 +493,21 @@ function TermField({ part, scenario, onChange }: { part: Part; scenario: Scenari
             integer
             min={0}
             max={11}
-            value={started.termMonths ?? 0}
-            onChange={(v) => setStarted({ ...started, termMonths: v || undefined })}
+            value={original % 12}
+            onChange={(v) => setStarted({ ...started, termYears: Math.floor(original / 12), termMonths: v || undefined })}
           />
         </div>
       </div>
+      <div className="field term-left-field">
+        <span className="field-label">Term left</span>
+        <span className="term-left-value">{duration(problem ? termLength(part) : left)}</span>
+      </div>
       <p className={problem ? "term-left rule-warning" : "term-left"} role="status">
         {problem === "after"
-          ? `That's after the first payment here, in ${firstPayment}. The term left stays at ${duration(termLength(part))}.`
+          ? `That start is after the first payment here, in ${firstPayment}, so the term left can't be worked out from it. Check the start.`
           : problem === "ended"
-            ? `That term ended before the first payment here, in ${firstPayment}. The term left stays at ${duration(termLength(part))}.`
-            : `That leaves ${duration(left)} from the first payment here, in ${firstPayment}.`}
+            ? `Its last payment was in ${monthYear(addMonths(started.month, started.year, original - 1))}, before the first payment here, in ${firstPayment}. Check the original term, or the start.`
+            : `From the first payment here, in ${firstPayment}.`}
       </p>
       <button type="button" className="link-button term-switch" onClick={() => onChange({ started: undefined })}>
         Enter the term left instead
@@ -543,6 +559,11 @@ function PartRow({ part, inTour = false, scenario, result, index, canRemove, ope
   const usualEnd = (): { month: number; year: number } => {
     if (part.dealEnd) return part.dealEnd;
     if (erc) return { month: erc.untilMonth, year: erc.untilYear };
+    // Five years from when payments started, if that's after the first payment here.
+    if (part.started) {
+      const fiveYears = addMonths(part.started.month, part.started.year, 59);
+      if (monthIndexOf(fiveYears.year, fiveYears.month) >= monthIndexOf(scenario.startYear, scenario.startMonth)) return fiveYears;
+    }
     const firstChange = Math.min(...part.rateChanges.map((c) => c.afterMonths).filter((m) => m < termMonths), 60);
     return addMonths(scenario.startMonth, scenario.startYear, firstChange - 1);
   };
@@ -622,6 +643,7 @@ function PartRow({ part, inTour = false, scenario, result, index, canRemove, ope
               erc={erc}
               name={`erc-${part.id}`}
               start={{ year: scenario.startYear, month: scenario.startMonth }}
+              dealStart={part.started}
               onChange={(next) => onChange({ earlyRepaymentCharge: next })}
             />
           </section>
@@ -740,6 +762,16 @@ const CHARGE_MODES: { value: ChargeMode; label: string }[] = [
 const yearsLeftName = (yearsLeft: number): string => (yearsLeft === 1 ? "Final year" : `${yearsLeft} years left`);
 
 /**
+ * A year of the charge's name: "Year 2" counted from when payments started, as mortgage offers list
+ * them, or by what's left of it if there's no start or the year is before it.
+ */
+function yearName(year: { untilMonth: number; untilYear: number }, yearsLeft: number, dealStart: { year: number; month: number } | undefined): string {
+  if (!dealStart) return yearsLeftName(yearsLeft);
+  const number = Math.floor((monthIndexOf(year.untilYear, year.untilMonth) - monthIndexOf(dealStart.year, dealStart.month)) / 12) + 1;
+  return number >= 1 ? `Year ${number}` : yearsLeftName(yearsLeft);
+}
+
+/**
  * The charge on overpaying beyond the allowance: not set (only the allowance is checked), the typical
  * rates for the time left, one rate throughout, or a rate for each year. Each year is listed by how
  * much of the charge is left, with its dates, from the first payment on.
@@ -748,17 +780,22 @@ function ChargeRates({
   erc,
   name,
   start,
+  dealStart,
   onChange,
 }: {
   erc: EarlyRepaymentCharge;
   name: string;
   /** The first payment: years of the charge before it aren't listed. */
   start: { year: number; month: number };
+  /** When the part's payments started, if entered: the charge's years are counted from then, as Year 1, Year 2. */
+  dealStart?: { year: number; month: number } | undefined;
   onChange: (erc: EarlyRepaymentCharge) => void;
 }) {
   const rates = erc.rates;
   const mode: ChargeMode = erc.typical ? "typical" : !rates?.length ? "none" : rates.length === 1 ? "same" : "yearly";
-  const typical = typicalRates(erc, start.year, start.month);
+  // The typical rates for the whole charge from when payments started, or from the first payment here.
+  const from = dealStart ?? start;
+  const typical = typicalRates(erc, from.year, from.month);
   const setRates = (next: number[] | undefined) => onChange({ ...erc, typical: undefined, rates: next });
   const switchTo = (next: ChargeMode) => {
     if (next === "typical") onChange({ ...erc, typical: true });
@@ -773,7 +810,7 @@ function ChargeRates({
   const shown = mode === "typical" ? typical : (rates ?? []);
   const firstShown = monthIndexOf(start.year, start.month);
   const years = chargeYears({ ...erc, rates: shown })
-    .map((y, i) => ({ ...y, i, yearsLeft: shown.length - i }))
+    .map((y, i) => ({ ...y, i, yearsLeft: shown.length - i, name: yearName(y, shown.length - i, dealStart) }))
     .filter((y) => monthIndexOf(y.untilYear, y.untilMonth) >= firstShown);
   const hidden = shown.length - years.length;
   const setYear = (i: number, rate: number) => setRates(shown.map((r, j) => (j === i ? rate : r)));
@@ -799,14 +836,20 @@ function ChargeRates({
             <ol className="charge-list">
               {years.map((y, k) => {
                 const ends = monthYear({ year: y.untilYear, month: y.untilMonth }, "short");
-                const starts = k === 0 ? null : monthYear(addMonths(y.untilMonth, y.untilYear, -11), "short");
+                const yearStart = addMonths(y.untilMonth, y.untilYear, -11);
+                // From the start, a first year can be short; without one, the first year listed runs from before the first payment.
+                const starts = dealStart
+                  ? monthYear(y.i === 0 && monthIndexOf(dealStart.year, dealStart.month) > monthIndexOf(yearStart.year, yearStart.month) ? dealStart : yearStart, "short")
+                  : k === 0
+                    ? null
+                    : monthYear(yearStart, "short");
                 const dates = starts ? `${starts} to ${ends}` : `To ${ends}`;
                 return (
                   <li key={y.i} className="charge-year">
-                    <span className="charge-year-name">{yearsLeftName(y.yearsLeft)}</span>
+                    <span className="charge-year-name">{y.name}</span>
                     <span className="charge-year-dates">{dates}</span>
                     <NumberField
-                      label={`Charge, ${yearsLeftName(y.yearsLeft).toLowerCase()}, ${dates.toLowerCase()}`}
+                      label={`Charge, ${y.name.toLowerCase()}, ${dates.toLowerCase()}`}
                       hideLabel
                       suffix="%"
                       scale={100}

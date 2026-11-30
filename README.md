@@ -2,7 +2,7 @@
 
 Compare mortgage repayment plans side by side: when each one leaves you mortgage-free, what it costs in interest, and how much overpaying saves. A mortgage can have any number of parts, each with its own amount, rate, term and later rate changes.
 
-It runs on your own machine or home server. Your figures are saved to a JSON file there and never leave it.
+Use it online at **[gregoryduckworth.github.io/mortgage-planner](https://gregoryduckworth.github.io/mortgage-planner/)**, where your plans are saved in your own browser, or run it on your own machine or home server, where they're saved to a JSON file. Either way, your figures never leave your device.
 
 ![The planner: the scenario editor on the left, on its Mortgage tab with the first part open, and on the right when each compared scenario is paid off, its key figures with the differences from the first plan, and the balance over time](docs/screenshots/overview.png)
 
@@ -39,7 +39,17 @@ It works on a phone, and follows your system's light or dark setting.
 
 <img src="docs/screenshots/mobile.png" alt="The planner on a phone, with the results first" width="300">
 
-## Run it
+## Use it online
+
+The GitHub Pages version is the same planner without the server. Your scenarios are saved in your browser's local storage, so:
+
+- nothing you enter is sent anywhere;
+- they're there next time you open it in the same browser, but not in another browser or on another device;
+- clearing the site's data in your browser deletes them.
+
+A workflow (`.github/workflows/pages.yml`) type-checks, tests and publishes it on every push to `main`. To publish your own copy, fork the repository and set **Settings → Pages → Source** to **GitHub Actions**.
+
+## Run it yourself
 
 ```bash
 docker compose up -d --build     # http://localhost:3000
@@ -67,6 +77,7 @@ pnpm dev          # API on :3000 (tsx watch) and the app on :5173 (Vite, proxies
 pnpm test         # Vitest: the engine, allowance, saving and the API
 pnpm typecheck
 pnpm build        # dist/client + dist/server
+pnpm build:pages  # dist/pages: the static GitHub Pages version, saving in the browser
 ```
 
 In development, scenarios are saved to `data/scenarios.json`, which git ignores.
@@ -93,7 +104,8 @@ The tests check level payments against the standard repayment formula, and pin a
 src/shared   schema (zod), the engine, first-run data. Used by both client and server.
 src/server   Fastify: GET/PUT /api/scenarios, /healthz, serves the built app.
 src/client   React app: comparison, balance chart, scenario editor, year-by-year table, guided tour.
+             storage.ts saves to the server, or to the browser in the GitHub Pages build.
 test         Vitest: the engine, rates, the overpayment allowance, saved-file upgrades, the store and API,
-             saving, number formats and the tour's note placement.
+             saving (to the server and the browser), number formats and the tour's note placement.
 docs         Screenshots for this README.
 ```

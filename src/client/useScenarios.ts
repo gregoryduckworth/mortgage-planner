@@ -1,21 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CLIENT_ID_HEADER, RECOVERED_HEADER, SAVE_SEQ_HEADER } from "../shared/api.js";
 import type { ScenarioFile } from "../shared/schema.js";
-import { newId } from "./format.js";
 import { createSaver, type SaveStatus } from "./saver.js";
+import { defaultStorage, sizeOf, type Storage } from "./storage.js";
 
 export type { SaveStatus } from "./saver.js";
 
 /** Browsers refuse a keepalive request (one that outlives the page) with a body over 64KB. */
 const KEEPALIVE_LIMIT_BYTES = 60_000;
 
-const sizeOf = (data: ScenarioFile): number => new TextEncoder().encode(JSON.stringify(data)).length;
-
 /**
- * Loads scenarios from the server and saves each edit shortly after it's made (see createSaver).
- * Also reports when the saved file couldn't be read and the example was loaded instead.
+ * Loads scenarios from where they're kept (the server, or this browser in the GitHub Pages build) and
+ * saves each edit shortly after it's made (see createSaver). Also reports when the saved copy couldn't
+ * be read and the example was loaded instead.
  */
-export function useScenarios() {
+export function useScenarios(storage?: Storage) {
+  const [store] = useState(() => storage ?? defaultStorage());
   const [file, setFile] = useState<ScenarioFile | null>(null);
   const [status, setStatus] = useState<SaveStatus>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -24,22 +23,12 @@ export function useScenarios() {
 
   const saver = useRef<ReturnType<typeof createSaver> | null>(null);
   if (!saver.current) {
-    const clientId = newId();
     saver.current = createSaver({
       onStatus: (next, message) => {
         setStatus(next);
         setError(message);
       },
-      async send(data, seq, { closing }) {
-        const body = JSON.stringify(data);
-        const response = await fetch("/api/scenarios", {
-          method: "PUT",
-          headers: { "content-type": "application/json", [CLIENT_ID_HEADER]: clientId, [SAVE_SEQ_HEADER]: String(seq) },
-          body,
-          keepalive: closing && sizeOf(data) <= KEEPALIVE_LIMIT_BYTES,
-        });
-        if (!response.ok) throw new Error(`the server answered ${response.status}`);
-      },
+      send: (data, seq, options) => store.save(data, seq, options),
     });
   }
 
@@ -47,14 +36,13 @@ export function useScenarios() {
     let cancelled = false;
     setStatus("loading");
     setError(null);
-    fetch("/api/scenarios")
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`the server answered ${response.status}`);
-        const data = (await response.json()) as ScenarioFile;
-        // A hot reload runs this again: keep edits the server hasn't got yet.
+    store
+      .load()
+      .then(({ file: data, recoveredFrom: kept }) => {
+        // A hot reload runs this again: keep edits that haven't been saved yet.
         if (cancelled || !saver.current?.loaded(data)) return;
         setFile(data);
-        setRecoveredFrom(response.headers.get(RECOVERED_HEADER));
+        setRecoveredFrom(kept);
       })
       .catch((e: Error) => {
         if (cancelled) return;
@@ -64,13 +52,14 @@ export function useScenarios() {
     return () => {
       cancelled = true;
     };
-  }, [loadAttempt]);
+  }, [loadAttempt, store]);
 
   useEffect(() => {
     const current = saver.current!;
-    // Too big to send as the page closes: ask the browser to warn, and try to save normally.
+    // Too big to send to the server as the page closes: ask the browser to warn, and try to save
+    // normally. Saving in the browser is immediate, so it never needs this.
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!current.hasUnsaved() || !file || sizeOf(file) <= KEEPALIVE_LIMIT_BYTES) return;
+      if (store.kind !== "server" || !current.hasUnsaved() || !file || sizeOf(file) <= KEEPALIVE_LIMIT_BYTES) return;
       event.preventDefault();
       void current.flush();
     };
@@ -81,7 +70,7 @@ export function useScenarios() {
       window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("pagehide", pageHide);
     };
-  }, [file]);
+  }, [file, store]);
 
   useEffect(() => () => saver.current?.dispose(), []);
 
@@ -100,5 +89,5 @@ export function useScenarios() {
 
   const dismissRecovered = useCallback(() => setRecoveredFrom(null), []);
 
-  return { file, status, error, update, retry, recoveredFrom, dismissRecovered };
+  return { file, status, error, update, retry, recoveredFrom, dismissRecovered, savedIn: store.kind };
 }

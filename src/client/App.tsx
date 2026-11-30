@@ -42,7 +42,7 @@ function blankScenario(scenarios: Scenario[]): Scenario {
 }
 
 export function App() {
-  const { file, status, error, update, retry, recoveredFrom, dismissRecovered } = useScenarios();
+  const { file, status, error, update, retry, recoveredFrom, dismissRecovered, savedIn } = useScenarios();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [touring, setTouring] = useState(false);
   const [editorTab, setEditorTab] = useState<EditorTab>("mortgage");
@@ -120,7 +120,7 @@ export function App() {
       <header className="masthead">
         <h1 className="title">Mortgage planner</h1>
         <div className="masthead-actions">
-          <SaveState status={status} error={error} onRetry={retry} />
+          <SaveState status={status} error={error} onRetry={retry} savedIn={savedIn} />
           {active && (
             <button ref={tourButton} type="button" className="button button-quiet button-small" onClick={() => setTouring(true)}>
               Start tour
@@ -132,8 +132,10 @@ export function App() {
 
       {recoveredFrom && (
         <p className="notice notice-error notice-action" role="alert">
-          Your saved scenarios couldn’t be read, so you’re seeing the example plan. The old file was kept as “{recoveredFrom}” in
-          the data folder.{" "}
+          Your saved scenarios couldn’t be read, so you’re seeing the example plan.{" "}
+          {savedIn === "server"
+            ? `The old file was kept as “${recoveredFrom}” in the data folder.`
+            : `The old copy was kept in this browser’s storage as “${recoveredFrom}”.`}{" "}
           <button type="button" className="link-button" onClick={dismissRecovered}>
             Dismiss
           </button>
@@ -193,7 +195,7 @@ export function App() {
   );
 }
 
-function SaveState({ status, error, onRetry }: { status: string; error: string | null; onRetry: () => void }) {
+function SaveState({ status, error, onRetry, savedIn }: { status: string; error: string | null; onRetry: () => void; savedIn: "server" | "browser" }) {
   if (status === "error") {
     return (
       <p className="save-state save-state-error" role="alert">
@@ -203,7 +205,7 @@ function SaveState({ status, error, onRetry }: { status: string; error: string |
   }
   return (
     <p className="save-state" aria-live="polite">
-      {status === "saving" || status === "unsaved" ? "Saving…" : "All changes saved"}
+      {status === "saving" || status === "unsaved" ? "Saving…" : savedIn === "browser" ? "Saved in this browser" : "All changes saved"}
     </p>
   );
 }

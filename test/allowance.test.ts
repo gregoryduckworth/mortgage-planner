@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowanceBreaches, chargeRateAt, chargeYears } from "../src/shared/allowance.js";
+import { allowanceBreaches, chargeRateAt, chargeYears, typicalRates } from "../src/shared/allowance.js";
 import type { Overpayment, Part, Scenario } from "../src/shared/schema.js";
 import { simulate } from "../src/shared/simulate.js";
 
@@ -153,6 +153,33 @@ describe("early repayment charge rates", () => {
 
   it("has no rate when none is set", () => {
     expect(chargeRateAt({ untilMonth: 12, untilYear: 2028 }, 2026, 3)).toBeNull();
+  });
+});
+
+describe("the typical early repayment charge", () => {
+  const typical = { untilMonth: 12, untilYear: 2029, typical: true };
+
+  it.each([
+    { year: 2029, month: 6, expected: 0.01 }, // the final year
+    { year: 2028, month: 12, expected: 0.02 }, // the year before
+    { year: 2025, month: 12, expected: 0.05 }, // five years left
+    { year: 2023, month: 6, expected: 0.05 }, // more than five years left: still 5%
+    { year: 2030, month: 1, expected: null }, // after the charge ends
+  ])("charges $expected in $month/$year", ({ year, month, expected }) => {
+    expect(chargeRateAt(typical, year, month)).toBe(expected);
+  });
+
+  it("uses the typical rates over any rates entered", () => {
+    expect(chargeRateAt({ ...typical, rates: [0.03] }, 2029, 6)).toBe(0.01);
+  });
+
+  it("lists a rate for each year from the first payment, counted back from the end", () => {
+    // From January 2027, three years are left: 2027, 2028 and 2029.
+    expect(typicalRates(typical, 2027, 1)).toEqual([0.03, 0.02, 0.01]);
+  });
+
+  it("lists nothing once the charge has ended", () => {
+    expect(typicalRates(typical, 2030, 1)).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 import { allowanceBreaches, type AllowanceBreach } from "./allowance.js";
 import type { Scenario } from "./schema.js";
-import { rateAt, simulate } from "./simulate.js";
+import { rateAt } from "./rates.js";
+import { simulate } from "./simulate.js";
 
 /** What moving the extra to the other parts would do, worked out by running the plan that way. */
 export interface MoveImpact {
@@ -90,7 +91,7 @@ export function chargeAdvice(scenario: Scenario, breaches: AllowanceBreach[]): C
     const at = monthIndex(piece.year, piece.month);
     const end = monthIndex(erc.untilYear, erc.untilMonth);
     latestEnd = Math.max(latestEnd, end);
-    waitCost += (piece.amount * rateAt(part, at - start) * (end + 1 - at)) / 12;
+    waitCost += (piece.amount * rateAt(scenario, part, at - start) * (end + 1 - at)) / 12;
   }
 
   const charge = round2(breaches.reduce((sum, b) => sum + (b.charge ?? 0), 0));

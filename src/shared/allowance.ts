@@ -53,16 +53,31 @@ export function chargeYears(erc: EarlyRepaymentCharge): ChargeYear[] {
   });
 }
 
+/** The typical charge with `yearsLeft` years of the charge left (1 in its final year): 1% a year, up to 5%. */
+const typicalRate = (yearsLeft: number): number => Math.min(5, yearsLeft) / 100;
+
+/**
+ * The typical charge's rate for each year of it from a month on (the first payment), first year
+ * first, counted back from when it ends: say 3%, 2%, 1% with three years left. Empty if it's ended.
+ */
+export function typicalRates(erc: EarlyRepaymentCharge, fromYear: number, fromMonth: number): number[] {
+  const gap = monthIndex(erc.untilYear, erc.untilMonth) - monthIndex(fromYear, fromMonth);
+  const years = gap >= 0 ? Math.floor(gap / 12) + 1 : 0;
+  return Array.from({ length: years }, (_, i) => typicalRate(years - i));
+}
+
 /**
  * The charge rate on overpaying beyond the allowance in a month, or null if there's no charge then
  * or its rates aren't set. Months before the first year counted use the first year's rate.
  */
 export function chargeRateAt(erc: EarlyRepaymentCharge | undefined, year: number, month: number): number | null {
-  if (!erc?.rates?.length) return null;
+  if (!erc) return null;
   const at = monthIndex(year, month);
   const end = monthIndex(erc.untilYear, erc.untilMonth);
   if (at > end) return null;
   const yearsBeforeEnd = Math.floor((end - at) / 12);
+  if (erc.typical) return typicalRate(yearsBeforeEnd + 1);
+  if (!erc.rates?.length) return null;
   return erc.rates[Math.max(0, erc.rates.length - 1 - yearsBeforeEnd)] ?? null;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { placeNote, type Box } from "../tourPlacement.js";
 import type { TourStep } from "../tourSteps.js";
@@ -31,10 +31,14 @@ interface Props {
  * isn't on the page (say, results when nothing is compared) are left out.
  */
 export function Tour({ steps, onClose, onShowTab }: Props) {
-  const [available] = useState(() => steps.filter((s) => findTarget(s.target)));
+  // Which steps have their area on the page, checked once the page has updated for the tour (which
+  // opens a mortgage part, so the part's steps have something to point at).
+  const [available, setAvailable] = useState<TourStep[] | null>(null);
+  useLayoutEffect(() => setAvailable(steps.filter((s) => findTarget(s.target))), [steps]);
   const [index, setIndex] = useState(0);
-  const step = available[index];
-  const isLast = index === available.length - 1;
+  const step = available?.[index];
+  const total = available?.length ?? 0;
+  const isLast = index === total - 1;
 
   const noteRef = useRef<HTMLDivElement>(null);
   const [hole, setHole] = useState<Box | null>(null);
@@ -44,8 +48,8 @@ export function Tour({ steps, onClose, onShowTab }: Props) {
   const bodyId = useId();
 
   useEffect(() => {
-    if (available.length === 0) onClose();
-  }, [available.length, onClose]);
+    if (available?.length === 0) onClose();
+  }, [available, onClose]);
 
   // Open the step's tab, then bring its area into view (once the tab is showing) and move focus to
   // the note so it's read out.
@@ -128,14 +132,14 @@ export function Tour({ steps, onClose, onShowTab }: Props) {
           role="progressbar"
           aria-label="Tour progress"
           aria-valuemin={1}
-          aria-valuemax={available.length}
+          aria-valuemax={total}
           aria-valuenow={index + 1}
         >
-          <span style={{ width: `${((index + 1) / available.length) * 100}%` }} />
+          <span style={{ width: `${((index + 1) / total) * 100}%` }} />
         </div>
         <div className="tour-head">
           <p className="tour-count">
-            Step {index + 1} of {available.length}
+            Step {index + 1} of {total}
           </p>
           <button type="button" className="link-button link-quiet" onClick={onClose}>
             End tour

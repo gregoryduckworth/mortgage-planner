@@ -181,6 +181,7 @@ export function App() {
               onChange={change}
               onDuplicate={() => duplicate(active)}
               onDelete={() => remove(active.id)}
+              touring={touring}
             />
           </div>
           <YearTable key={active.id} item={simulated.get(active.id)!} />

@@ -1,4 +1,5 @@
-import { DEFAULT_ALLOWANCE, termLength, type Part, type Scenario } from "./schema.js";
+import { rateAt } from "./rates.js";
+import { DEFAULT_ALLOWANCE, termLength, type Scenario } from "./schema.js";
 
 export interface MonthRow {
   /** Calendar year and month (1–12) of this payment. */
@@ -16,6 +17,10 @@ export interface MonthRow {
    * payments moved from parts already paid off. Lenders count both against an overpayment allowance.
    */
   partOverpaid: number[];
+  /** Each part's own monthly payment this month (0 once it's paid off), as the lender sets it. */
+  partPayments: number[];
+  /** Each part's interest rate this month. */
+  partRates: number[];
 }
 
 export interface YearRow {
@@ -159,10 +164,6 @@ export function overpaymentFor(scenario: Scenario, year: number, month: number):
   return round2(total);
 }
 
-function rateChangeAt(part: Part, monthIndex: number): number | undefined {
-  return part.rateChanges.find((c) => c.afterMonths === monthIndex)?.annualRate;
-}
-
 /**
  * Month-by-month repayment schedule for a scenario. Interest is charged monthly on each part's
  * balance and rounded to the penny; each part pays its level payment (recalculated over the
@@ -175,9 +176,12 @@ export function simulate(scenario: Scenario): SimulationResult {
   const horizon = Math.max(0, ...termMonths);
 
   const balances = parts.map((p) => p.amount);
-  const rates = parts.map((p) => p.annualRate);
-  const payments = parts.map((p, i) => monthlyPayment(p.amount, p.annualRate, termMonths[i] ?? 0));
+  const rates = parts.map((p) => rateAt(scenario, p, 0));
+  const payments = parts.map((p, i) => monthlyPayment(p.amount, rates[i] ?? 0, termMonths[i] ?? 0));
   const startingMonthlyPayment = round2(payments.reduce((s, p) => s + p, 0));
+  /** Each part's payment as the lender works it out; `payments` is what's paid, which can be more with "keep". */
+  const lenderPayments = payments.slice();
+  const keepPaying = scenario.whenPaymentFalls === "keep";
   /**
    * With "redirect", the monthly total being paid. Until a part is paid off it follows the lenders'
    * payments, up or down. Once one is, it never drops: the cleared part's payment, and any fall in a
@@ -220,11 +224,17 @@ export function simulate(scenario: Scenario): SimulationResult {
           : Infinity,
     });
 
+    // When a part's rate changes (a rate change, the end of its deal, or a base rate change for a
+    // tracker), the lender works its payment out again over the term left. With "keep", a payment
+    // that would fall stays as it was, and what's paid above the lender's figure is an overpayment.
     parts.forEach((part, i) => {
-      const newRate = rateChangeAt(part, t);
-      if (newRate === undefined) return;
+      const newRate = rateAt(scenario, part, t);
+      if (newRate === rates[i] && !part.rateChanges.some((c) => c.afterMonths === t)) return;
       rates[i] = newRate;
-      if ((balances[i] ?? 0) > 0) payments[i] = monthlyPayment(balances[i] ?? 0, newRate, (termMonths[i] ?? 0) - t);
+      if ((balances[i] ?? 0) <= 0) return;
+      const fresh = monthlyPayment(balances[i] ?? 0, newRate, (termMonths[i] ?? 0) - t);
+      lenderPayments[i] = fresh;
+      payments[i] = keepPaying ? Math.max(fresh, payments[i] ?? 0) : fresh;
     });
     const required = round2(payments.reduce((s, p, i) => ((balances[i] ?? 0) > 0 ? s + p : s), 0));
     const anyCleared = balances.some((b) => b <= 0);
@@ -236,6 +246,12 @@ export function simulate(scenario: Scenario): SimulationResult {
     // so the pennies lost to rounding the level payment don't leave a balance behind.
     const paid = owed.map((o, i) => (t === (termMonths[i] ?? 0) - 1 ? o : Math.min(o, payments[i] ?? 0)));
     let remaining = owed.map((o, i) => o - (paid[i] ?? 0));
+    // What's paid above the lender's payment because it was kept the same (not in a part's last month,
+    // which clears whatever is left anyway). Lenders count it as an overpayment.
+    const kept = paid.map((p, i) => (keepPaying && t !== (termMonths[i] ?? 0) - 1 ? round2(Math.max(0, p - (lenderPayments[i] ?? 0))) : 0));
+    kept.forEach((k, i) => {
+      if (charged[i]) counted[i] = (counted[i] ?? 0) + k;
+    });
 
     let redirected = 0;
     let extra = balances.map(() => 0);
@@ -266,7 +282,9 @@ export function simulate(scenario: Scenario): SimulationResult {
       overpayment: round2(applied.reduce((s, a) => s + a, 0)),
       closing: round2(balances.reduce((s, b) => s + b, 0)),
       partBalances: balances.slice(),
-      partOverpaid: applied.map((a, i) => round2(a + (extra[i] ?? 0))),
+      partOverpaid: applied.map((a, i) => round2(a + (extra[i] ?? 0) + (kept[i] ?? 0))),
+      partPayments: payments.map((p, i) => ((owed[i] ?? 0) > 0 ? p : 0)),
+      partRates: rates.slice(),
     });
 
     if (balances.every((b) => b <= 0)) {
@@ -288,7 +306,7 @@ export function simulate(scenario: Scenario): SimulationResult {
 
 function toYears(months: MonthRow[]): YearRow[] {
   const years = new Map<number, YearRow>();
-  for (const { partOverpaid: _, month: __, ...m } of months) {
+  for (const { partOverpaid: _, partPayments: __, partRates: ___, month: ____, ...m } of months) {
     const row = years.get(m.year);
     if (!row) {
       years.set(m.year, { ...m, partBalances: m.partBalances.slice() });
@@ -321,12 +339,6 @@ export interface PartClearing {
   paymentAfter: number;
 }
 
-/** A part's interest rate for the payment `monthIndex` months after the first (0 = the first). */
-export function rateAt(part: Part, monthIndex: number): number {
-  const changes = part.rateChanges.filter((c) => c.afterMonths <= monthIndex).sort((a, b) => b.afterMonths - a.afterMonths);
-  return changes[0]?.annualRate ?? part.annualRate;
-}
-
 /**
  * Each part that's paid off while others still owe, in the order it happens. The part that clears
  * the mortgage itself isn't included: nothing is left to move its payment to.
@@ -342,7 +354,7 @@ export function partClearings(scenario: Scenario, result: SimulationResult): Par
       .map((b, j) => ({ b, j }))
       .filter(({ b }) => b > 0)
       .map(({ j }) => j)
-      .sort((a, b) => rateAt(parts[b]!, at + 1) - rateAt(parts[a]!, at + 1) || a - b);
+      .sort((a, b) => rateAt(scenario, parts[b]!, at + 1) - rateAt(scenario, parts[a]!, at + 1) || a - b);
     clearings.push({
       part: i,
       year: row.year,

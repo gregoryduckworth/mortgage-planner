@@ -1,5 +1,5 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { allowanceBreaches, chargeYears, type AllowanceBreach } from "../../shared/allowance.js";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { allowanceBreaches, chargeYears, typicalRates, type AllowanceBreach } from "../../shared/allowance.js";
 import { chargeAdvice, type ChargeAdvice } from "../../shared/avoidCharge.js";
 import {
   DEFAULT_ALLOWANCE,
@@ -11,10 +11,13 @@ import {
   type RateChange,
   type Scenario,
 } from "../../shared/schema.js";
-import { monthlyPayment, partClearings, simulate } from "../../shared/simulate.js";
+import { rateAt, usesRates } from "../../shared/rates.js";
+import { monthlyPayment, partClearings, simulate, type SimulationResult } from "../../shared/simulate.js";
 import { paymentCount, switchType, type SwitchRun } from "../../shared/overpayments.js";
 import { duration, money, monthYear, monthsBetween, newId } from "../format.js";
+import { addMonths, MONTHS, MonthSelect, MonthYearField } from "./MonthYearField.js";
 import { NumberField } from "./NumberField.js";
+import { DealEndChoice, DealOutlook, LenderRates, paidOffAt, partSummary, RateField, RateHead, RateNow } from "./Rates.js";
 
 /** The editor's sections, one tab each. */
 export type EditorTab = "mortgage" | "overpayments" | "settings";
@@ -26,14 +29,8 @@ interface Props {
   onChange: (scenario: Scenario) => void;
   onDuplicate: () => void;
   onDelete: () => void;
-}
-
-const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString("en-GB", { month: "long" }));
-
-/** The calendar month `count` months after `month`/`year`. */
-function addMonths(month: number, year: number, count: number): { month: number; year: number } {
-  const index = year * 12 + month - 1 + count;
-  return { month: (index % 12) + 1, year: Math.floor(index / 12) };
+  /** While the tour runs a part is kept open, so its steps have something to point at. */
+  touring?: boolean;
 }
 
 const EDITOR_TABS: { id: EditorTab; label: string }[] = [
@@ -134,6 +131,19 @@ const CLEARING_OPTIONS: Choice<Scenario["whenPartClears"]>[] = [
   },
 ];
 
+const PAYMENT_FALLS_OPTIONS: Choice<NonNullable<Scenario["whenPaymentFalls"]>>[] = [
+  {
+    value: "lower",
+    label: "Pay the lower amount",
+    description: "Your lender works the payment out again from what's left to pay, which is what happens unless you ask. Overpaying early lowers it, so you pay less each month for longer.",
+  },
+  {
+    value: "keep",
+    label: "Keep paying the same",
+    description: "Ask your lender to keep your payment as it was. The extra comes off what you owe, so you're mortgage-free sooner. While a part has an early repayment charge, the extra counts towards its allowance.",
+  },
+];
+
 function allowanceBasisOptions(share: number): Choice<OverpaymentAllowance["basis"]>[] {
   const percent = `${Math.round(share * 1000) / 10}%`;
   return [
@@ -185,29 +195,41 @@ function ChoiceList<T extends string>({
   );
 }
 
-export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplicate, onDelete }: Props) {
+export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplicate, onDelete, touring = false }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const set = <K extends keyof Scenario>(key: K, value: Scenario[K]) => onChange({ ...scenario, [key]: value });
   const hasCharge = scenario.parts.some((p) => p.amount > 0 && p.earlyRepaymentCharge);
   const allowance = scenario.overpaymentAllowance ?? DEFAULT_ALLOWANCE;
   const setAllowance = (next: Partial<OverpaymentAllowance>) => set("overpaymentAllowance", { ...allowance, ...next });
+  const result = useMemo(() => simulate(scenario), [scenario]);
+  const uses = usesRates(scenario);
+  // A payment can only be worked out again if a part's rate can change: a deal that ends, a tracker or
+  // variable rate, or a rate change.
+  const ratesCanChange = uses.baseRate || scenario.parts.some((p) => p.amount > 0 && p.rateChanges.length > 0);
   const { breaches, movedPayments, advice } = useMemo(() => {
     if (!hasCharge) return { breaches: [], movedPayments: false, advice: null };
-    const result = simulate(scenario);
     const breaches = allowanceBreaches(scenario, result);
     const lastYear = Math.max(...breaches.map((b) => b.year));
     // Whether a paid-off part's payment has moved to the others by then, adding to what's overpaid.
     const movedPayments = scenario.whenPartClears === "redirect" && partClearings(scenario, result).some((c) => c.year <= lastYear);
     return { breaches, movedPayments, advice: chargeAdvice(scenario, breaches) };
-  }, [hasCharge, scenario]);
+  }, [hasCharge, scenario, result]);
 
   const setPart = (id: string, next: Partial<Part>) =>
     set("parts", scenario.parts.map((p) => (p.id === id ? { ...p, ...next } : p)));
-  const addPart = () =>
-    set("parts", [
-      ...scenario.parts,
-      { id: newId(), name: `Part ${scenario.parts.length + 1}`, amount: 50_000, annualRate: 0.045, termYears: 25, rateChanges: [] },
-    ]);
+  // The open part: the one last opened, or the first if that one's gone (removed, or another scenario).
+  // The open part: the one last opened, or the first if that one's gone (removed, or another
+  // scenario). "none" once it's closed, leaving them all closed. `focus` is the part whose
+  // open/close control takes focus after opening or closing it.
+  const [opened, setOpened] = useState<{ id: string | null; focus: string | null }>({ id: null, focus: null });
+  const firstId = scenario.parts[0]?.id ?? null;
+  const openId =
+    opened.id === "none" ? (touring ? firstId : null) : scenario.parts.some((p) => p.id === opened.id) ? opened.id : firstId;
+  const addPart = () => {
+    const id = newId();
+    set("parts", [...scenario.parts, { id, name: `Part ${scenario.parts.length + 1}`, amount: 50_000, annualRate: 0.045, termYears: 25, rateChanges: [] }]);
+    setOpened({ id, focus: id });
+  };
 
   const setOverpayment = (id: string, next: Partial<Overpayment>) =>
     set("overpayments", scenario.overpayments.map((o) => (o.id === id ? { ...o, ...next } : o)));
@@ -256,9 +278,14 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
             <PartRow
               key={part.id}
               part={part}
-              inTour={i === 0}
-              startMonth={scenario.startMonth}
-              startYear={scenario.startYear}
+              inTour={part.id === openId}
+              open={part.id === openId}
+              focus={opened.focus === part.id}
+              onOpen={() => setOpened({ id: part.id, focus: part.id })}
+              onClose={() => setOpened({ id: "none", focus: part.id })}
+              scenario={scenario}
+              result={result}
+              index={part.amount > 0 ? scenario.parts.slice(0, i).filter((p) => p.amount > 0).length : null}
               canRemove={scenario.parts.length > 1}
               onChange={(next) => setPart(part.id, next)}
               onRemove={() => set("parts", scenario.parts.filter((p) => p.id !== part.id))}
@@ -268,6 +295,7 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
         <button type="button" className="button" onClick={addPart}>
           Add part
         </button>
+        {uses.baseRate && <LenderRates scenario={scenario} uses={uses} onChange={(next) => onChange({ ...scenario, ...next })} />}
       </div>
       <div role="tabpanel" id="editor-panel-overpayments" aria-labelledby="editor-tab-overpayments" hidden={tab !== "overpayments"} className="editor-panel">
         <div data-tour="overpayments">
@@ -322,6 +350,15 @@ export function ScenarioEditor({ scenario, tab, onTabChange, onChange, onDuplica
               />
               <ClearingInfo scenario={scenario} />
             </div>
+            {ratesCanChange && (
+              <ChoiceList
+                name={`payment-falls-${scenario.id}`}
+                label="When a rate change lowers a payment"
+                value={scenario.whenPaymentFalls ?? "lower"}
+                options={PAYMENT_FALLS_OPTIONS}
+                onChange={(v) => set("whenPaymentFalls", v)}
+              />
+            )}
             {hasCharge && (
               <div className="field" role="group" aria-labelledby={`allowance-${scenario.id}`}>
                 <span id={`allowance-${scenario.id}`} className="field-label">
@@ -383,29 +420,81 @@ interface PartRowProps {
   part: Part;
   /** The part the setup tour points at. */
   inTour?: boolean;
-  startMonth: number;
-  startYear: number;
+  scenario: Scenario;
+  /** The scenario's schedule, and this part's place in it (null if it has no amount). */
+  result: SimulationResult;
+  index: number | null;
   canRemove: boolean;
+  /** Only one part is open at a time; the others show a summary that opens them. */
+  open: boolean;
+  /** Whether the part was just opened or closed, so focus moves to its close button or its summary. */
+  focus: boolean;
+  onOpen: () => void;
+  onClose: () => void;
   onChange: (p: Partial<Part>) => void;
   onRemove: () => void;
 }
 
-function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onChange, onRemove }: PartRowProps) {
+function PartRow({ part, inTour = false, scenario, result, index, canRemove, open, focus, onOpen, onClose, onChange, onRemove }: PartRowProps) {
   const termMonths = termLength(part);
+  const bodyId = useId();
+  const itemRef = useRef<HTMLLIElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const summaryRef = useRef<HTMLButtonElement>(null);
+  // Opening a part closes the one above it, which can move this one up and out of view.
+  useEffect(() => {
+    if (!focus) return;
+    itemRef.current?.scrollIntoView({ block: "nearest" });
+    // Focus stays on the open/close control, which sits in the same place either way.
+    (open ? closeRef.current : summaryRef.current)?.focus({ preventScroll: true });
+  }, [open, focus]);
   const termId = useId();
+  const rateTitleId = useId();
+  const chargeTitleId = useId();
+  const changesTitleId = useId();
   const erc = part.earlyRepaymentCharge;
-  /** Charges usually last until the deal ends: the month before the first rate change, or five years in. */
-  const addCharge = () => {
+  /**
+   * When a deal usually ends, for a new deal end or charge: when the other one ends if it's set, or
+   * the month before the first rate change, or five years in.
+   */
+  const usualEnd = (): { month: number; year: number } => {
+    if (part.dealEnd) return part.dealEnd;
+    if (erc) return { month: erc.untilMonth, year: erc.untilYear };
     const firstChange = Math.min(...part.rateChanges.map((c) => c.afterMonths).filter((m) => m < termMonths), 60);
-    const until = addMonths(startMonth, startYear, firstChange - 1);
-    onChange({ earlyRepaymentCharge: { untilMonth: until.month, untilYear: until.year } });
+    return addMonths(scenario.startMonth, scenario.startYear, firstChange - 1);
   };
-  const payment = monthlyPayment(part.amount, part.annualRate, termMonths);
+  /** A new deal end, moving a charge that ends with the deal along with it. */
+  const changeDeal = (next: Partial<Part>) => {
+    const end = next.dealEnd;
+    onChange(end && erc?.withDeal ? { ...next, earlyRepaymentCharge: { ...erc, untilMonth: end.month, untilYear: end.year } } : next);
+  };
+  const addCharge = () => {
+    const until = usualEnd();
+    onChange({ earlyRepaymentCharge: { untilMonth: until.month, untilYear: until.year, typical: true, withDeal: part.dealEnd ? true : undefined } });
+  };
+  const payment = monthlyPayment(part.amount, rateAt(scenario, part, 0), termMonths);
   const setChange = (id: string, next: Partial<RateChange>) =>
     onChange({ rateChanges: part.rateChanges.map((c) => (c.id === id ? { ...c, ...next } : c)) });
 
+  const name = part.name || "Unnamed part";
+  const paidOff = paidOffAt(result, index);
+  if (!open) {
+    return (
+      <li className="part part-closed" ref={itemRef}>
+        <button ref={summaryRef} type="button" className="part-summary" aria-expanded={false} onClick={onOpen}>
+          <span className="part-summary-top">
+            <span className="part-summary-name">{name}</span>
+            <span className="part-payment">{money(payment, true)} a month</span>
+            <span className="part-chevron" aria-hidden="true" />
+          </span>
+          <span className="part-summary-text">{partSummary(part, paidOff)}</span>
+        </button>
+      </li>
+    );
+  }
+
   return (
-    <li className="part" data-tour={inTour ? "part" : undefined}>
+    <li className="part" ref={itemRef} data-tour={inTour ? "part" : undefined}>
       <div className="part-head">
         <input
           className="part-name"
@@ -415,16 +504,13 @@ function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onCha
           onChange={(e) => onChange({ name: e.target.value })}
         />
         <span className="part-payment">{money(payment, true)} a month</span>
-        {canRemove && (
-          <button type="button" className="link-button link-quiet" aria-label={`Remove ${part.name || "this part"}`} onClick={onRemove}>
-            Remove
-          </button>
-        )}
+        <button ref={closeRef} type="button" className="part-close" aria-expanded={true} aria-controls={bodyId} aria-label={`Close ${name}`} onClick={onClose}>
+          <span className="part-chevron" aria-hidden="true" />
+        </button>
       </div>
-      <div className="part-body">
+      <div className="part-body" id={bodyId}>
         <div className="part-fields">
           <NumberField label="Amount" prefix="£" value={part.amount} onChange={(v) => onChange({ amount: v })} />
-          <NumberField label="Rate" suffix="%" scale={100} max={100} value={part.annualRate} onChange={(v) => onChange({ annualRate: v })} className="field-narrow" />
           {/* Either box can be 0, but not both: a term is at least a month. */}
           <div className="field term-field" role="group" aria-labelledby={termId}>
             <span id={termId} className="field-label">
@@ -437,58 +523,80 @@ function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onCha
           </div>
         </div>
 
-        {part.rateChanges.length > 0 && (
-          <ul className="rules rate-changes">
-            {part.rateChanges.map((c) => (
-              <li key={c.id} className="rule">
-                <NumberField label="After" suffix="months" integer min={1} max={termMonths - 1} value={c.afterMonths} onChange={(v) => setChange(c.id, { afterMonths: v })} className="field-narrow" />
-                <NumberField label="New rate" suffix="%" scale={100} max={100} value={c.annualRate} onChange={(v) => setChange(c.id, { annualRate: v })} className="field-narrow" />
-                {c.afterMonths >= termMonths ? (
-                  <p className="rule-warning" role="status">
-                    The term ends after {duration(termMonths)}, so this never applies.
-                  </p>
-                ) : (
-                  part.rateChanges.findIndex((x) => x.afterMonths === c.afterMonths) < part.rateChanges.indexOf(c) && (
-                    <p className="rule-warning" role="status">
-                      Another rate change is already after {c.afterMonths} months, so this one never applies.
-                    </p>
-                  )
-                )}
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Remove the rate change after ${c.afterMonths} months`}
-                  onClick={() => onChange({ rateChanges: part.rateChanges.filter((x) => x.id !== c.id) })}
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <section className="part-section" aria-labelledby={rateTitleId} data-tour={inTour ? "part-extras" : undefined}>
+          <RateHead scenario={scenario} part={part} titleId={rateTitleId} onChange={onChange} />
+          <div className="field-row">
+            <RateField part={part} onChange={onChange} />
+          </div>
+          <RateNow scenario={scenario} part={part} />
+          <DealEndChoice part={part} usualEnd={usualEnd} onChange={changeDeal} />
+          <DealOutlook scenario={scenario} part={part} index={index} result={result} />
+        </section>
+
         {erc && (
-          <div className="rules rate-changes">
-            <div className="rule">
-              <MonthYearField
-                label="Early repayment charge until"
-                month={erc.untilMonth}
-                year={erc.untilYear}
-                onChange={(month, year) => onChange({ earlyRepaymentCharge: { ...erc, untilMonth: month, untilYear: year } })}
-              />
-              <button type="button" className="icon-button" aria-label="Remove the early repayment charge" onClick={() => onChange({ earlyRepaymentCharge: undefined })}>
+          <section className="part-section" aria-labelledby={chargeTitleId}>
+            <div className="part-section-head">
+              <h4 id={chargeTitleId} className="part-section-title">
+                Early repayment charge
+              </h4>
+              <button type="button" className="link-button link-quiet" aria-label="Remove the early repayment charge" onClick={() => onChange({ earlyRepaymentCharge: undefined })}>
                 Remove
               </button>
             </div>
-            <ChargeRates erc={erc} name={`erc-${part.id}`} onChange={(next) => onChange({ earlyRepaymentCharge: next })} />
-          </div>
+            <ChargeEnd part={part} erc={erc} onChange={(next) => onChange({ earlyRepaymentCharge: next })} />
+            <ChargeRates
+              erc={erc}
+              name={`erc-${part.id}`}
+              start={{ year: scenario.startYear, month: scenario.startMonth }}
+              onChange={(next) => onChange({ earlyRepaymentCharge: next })}
+            />
+          </section>
         )}
-        <div className="part-actions" data-tour={inTour ? "part-extras" : undefined}>
+
+        {part.rateChanges.length > 0 && (
+          <section className="part-section" aria-labelledby={changesTitleId}>
+            <div className="part-section-head">
+              <h4 id={changesTitleId} className="part-section-title">
+                {part.rateChanges.length === 1 ? "Rate change" : "Rate changes"}
+              </h4>
+            </div>
+            <ul className="rules">
+              {part.rateChanges.map((c) => (
+                <li key={c.id} className="rule">
+                  <NumberField label="After" suffix="months" integer min={1} max={termMonths - 1} value={c.afterMonths} onChange={(v) => setChange(c.id, { afterMonths: v })} className="field-narrow" />
+                  <NumberField label="New rate" suffix="%" scale={100} max={100} value={c.annualRate} onChange={(v) => setChange(c.id, { annualRate: v })} className="field-narrow" />
+                  {c.afterMonths >= termMonths ? (
+                    <p className="rule-warning" role="status">
+                      The term ends after {duration(termMonths)}, so this never applies.
+                    </p>
+                  ) : (
+                    part.rateChanges.findIndex((x) => x.afterMonths === c.afterMonths) < part.rateChanges.indexOf(c) && (
+                      <p className="rule-warning" role="status">
+                        Another rate change is already after {c.afterMonths} months, so this one never applies.
+                      </p>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Remove the rate change after ${c.afterMonths} months`}
+                    onClick={() => onChange({ rateChanges: part.rateChanges.filter((x) => x.id !== c.id) })}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <div className="part-actions part-footer">
           <button
             type="button"
             className="link-button"
             onClick={() =>
               onChange({
-                rateChanges: [...part.rateChanges, { id: newId(), afterMonths: Math.min(60, termMonths - 1), annualRate: part.annualRate }],
+                rateChanges: [...part.rateChanges, { id: newId(), afterMonths: Math.min(60, termMonths - 1), annualRate: rateAt(scenario, part, 0) }],
               })
             }
           >
@@ -499,37 +607,102 @@ function PartRow({ part, inTour = false, startMonth, startYear, canRemove, onCha
               Add an early repayment charge
             </button>
           )}
+          {canRemove && (
+            <button type="button" className="link-button link-quiet part-remove" aria-label={`Remove ${name}`} onClick={onRemove}>
+              Remove part
+            </button>
+          )}
         </div>
       </div>
     </li>
   );
 }
 
-type ChargeMode = "none" | "same" | "yearly";
+/**
+ * When the charge ends: with the part's deal (usually), or on a date of its own. Without a deal end,
+ * only the date.
+ */
+function ChargeEnd({ part, erc, onChange }: { part: Part; erc: EarlyRepaymentCharge; onChange: (erc: EarlyRepaymentCharge) => void }) {
+  const labelId = useId();
+  const deal = part.dealEnd;
+  const withDeal = !!deal && !!erc.withDeal;
+  const date = (
+    <MonthYearField label="Until" month={erc.untilMonth} year={erc.untilYear} onChange={(month, year) => onChange({ ...erc, untilMonth: month, untilYear: year })} />
+  );
+  if (!deal) return date;
+  const dealName = part.rateType === "tracker" ? "tracker" : part.rateType === "variable" ? "discount" : "fixed rate";
+  return (
+    <>
+      <div className="deal-after charge-end">
+        <span id={labelId} className="field-label">
+          Ends
+        </span>
+        <fieldset className="segmented segmented-small" aria-labelledby={labelId}>
+          <label className="segment">
+            <input type="radio" name={`charge-end-${part.id}`} checked={withDeal} onChange={() => onChange({ ...erc, withDeal: true, untilMonth: deal.month, untilYear: deal.year })} />
+            <span>With the {dealName}</span>
+          </label>
+          <label className="segment">
+            <input type="radio" name={`charge-end-${part.id}`} checked={!withDeal} onChange={() => onChange({ ...erc, withDeal: undefined })} />
+            <span>On another date</span>
+          </label>
+        </fieldset>
+      </div>
+      {withDeal ? <p className="hint charge-until">Until {monthYear(deal)}, when the {dealName} ends.</p> : <div className="deal-until">{date}</div>}
+    </>
+  );
+}
+
+type ChargeMode = "none" | "typical" | "same" | "yearly";
 
 const CHARGE_MODES: { value: ChargeMode; label: string }[] = [
   { value: "none", label: "Not set" },
+  { value: "typical", label: "Typical" },
   { value: "same", label: "One rate" },
   { value: "yearly", label: "Rate each year" },
 ];
 
-/** A typical five-year deal's charges, falling a point a year: 5%, 4%, 3%, 2%, 1%. */
-const TYPICAL_YEARLY_RATES = [0.05, 0.04, 0.03, 0.02, 0.01];
+/** A year of the charge by what's left of it: "Final year", "2 years left". */
+const yearsLeftName = (yearsLeft: number): string => (yearsLeft === 1 ? "Final year" : `${yearsLeft} years left`);
 
 /**
- * The charge on overpaying beyond the allowance: not set (only the allowance is checked), one rate
- * throughout, or a rate for each year of the deal, each shown with the month its year ends.
+ * The charge on overpaying beyond the allowance: not set (only the allowance is checked), the typical
+ * rates for the time left, one rate throughout, or a rate for each year. Each year is listed by how
+ * much of the charge is left, with its dates, from the first payment on.
  */
-function ChargeRates({ erc, name, onChange }: { erc: EarlyRepaymentCharge; name: string; onChange: (erc: EarlyRepaymentCharge) => void }) {
+function ChargeRates({
+  erc,
+  name,
+  start,
+  onChange,
+}: {
+  erc: EarlyRepaymentCharge;
+  name: string;
+  /** The first payment: years of the charge before it aren't listed. */
+  start: { year: number; month: number };
+  onChange: (erc: EarlyRepaymentCharge) => void;
+}) {
   const rates = erc.rates;
-  const mode: ChargeMode = !rates?.length ? "none" : rates.length === 1 ? "same" : "yearly";
-  const setRates = (next: number[] | undefined) => onChange({ ...erc, rates: next });
+  const mode: ChargeMode = erc.typical ? "typical" : !rates?.length ? "none" : rates.length === 1 ? "same" : "yearly";
+  const typical = typicalRates(erc, start.year, start.month);
+  const setRates = (next: number[] | undefined) => onChange({ ...erc, typical: undefined, rates: next });
   const switchTo = (next: ChargeMode) => {
-    if (next === "none") setRates(undefined);
-    else if (next === "same") setRates([rates?.[0] ?? 0.05]);
-    else setRates(rates && rates.length > 1 ? rates : TYPICAL_YEARLY_RATES);
+    if (next === "typical") onChange({ ...erc, typical: true });
+    else if (next === "none") setRates(undefined);
+    else if (next === "same") setRates([mode === "typical" ? (typical[0] ?? 0.01) : (rates?.[0] ?? typical[0] ?? 0.05)]);
+    else setRates(mode === "yearly" && rates ? rates : typical.length > 1 ? typical : [0.02, 0.01]);
   };
-  const years = chargeYears(erc);
+
+  // The years listed: the typical ones from the first payment, or those entered, leaving out any
+  // that ended before the first payment. Editing a typical rate keeps the rest and switches to
+  // "Rate each year".
+  const shown = mode === "typical" ? typical : (rates ?? []);
+  const firstShown = monthIndexOf(start.year, start.month);
+  const years = chargeYears({ ...erc, rates: shown })
+    .map((y, i) => ({ ...y, i, yearsLeft: shown.length - i }))
+    .filter((y) => monthIndexOf(y.untilYear, y.untilMonth) >= firstShown);
+  const hidden = shown.length - years.length;
+  const setYear = (i: number, rate: number) => setRates(shown.map((r, j) => (j === i ? rate : r)));
 
   return (
     <div className="charge-rates">
@@ -546,48 +719,60 @@ function ChargeRates({ erc, name, onChange }: { erc: EarlyRepaymentCharge; name:
       {mode === "same" && (
         <NumberField label="Charge" suffix="%" scale={100} max={100} value={rates?.[0] ?? 0} onChange={(v) => setRates([v])} className="field-narrow" />
       )}
-      {mode === "yearly" && rates && (
+      {(mode === "typical" || mode === "yearly") && (
         <>
-          <ol className="charge-list">
-            {years.map((y, i) => {
-              const ends = monthYear({ year: y.untilYear, month: y.untilMonth }, "short");
-              const starts = i === 0 ? null : monthYear(addMonths(y.untilMonth, y.untilYear, -11), "short");
-              return (
-                <li key={i} className="charge-year">
-                  <span className="charge-year-name">Year {i + 1}</span>
-                  <span className="charge-year-dates">{starts ? `${starts} to ${ends}` : `To ${ends}`}</span>
-                  <NumberField
-                    label={`Year ${i + 1} charge, ${starts ? `${starts} to ${ends}` : `to ${ends}`}`}
-                    hideLabel
-                    suffix="%"
-                    scale={100}
-                    max={100}
-                    value={y.rate}
-                    onChange={(v) => setRates(rates.map((r, j) => (j === i ? v : r)))}
-                    className="charge-year-rate"
-                  />
-                </li>
-              );
-            })}
-          </ol>
-          <p className="charge-actions">
-            {rates.length < 10 && (
-              <button type="button" className="link-button" onClick={() => setRates([...rates, Math.max(0, Math.round(((rates.at(-1) ?? 0.01) - 0.01) * 1000) / 1000)])}>
-                Add a year
-              </button>
-            )}
-            {rates.length > 2 && (
-              <button type="button" className="link-button link-quiet" onClick={() => setRates(rates.slice(0, -1))}>
-                Remove year {rates.length}
-              </button>
-            )}
+          {years.length > 0 && (
+            <ol className="charge-list">
+              {years.map((y, k) => {
+                const ends = monthYear({ year: y.untilYear, month: y.untilMonth }, "short");
+                const starts = k === 0 ? null : monthYear(addMonths(y.untilMonth, y.untilYear, -11), "short");
+                const dates = starts ? `${starts} to ${ends}` : `To ${ends}`;
+                return (
+                  <li key={y.i} className="charge-year">
+                    <span className="charge-year-name">{yearsLeftName(y.yearsLeft)}</span>
+                    <span className="charge-year-dates">{dates}</span>
+                    <NumberField
+                      label={`Charge, ${yearsLeftName(y.yearsLeft).toLowerCase()}, ${dates.toLowerCase()}`}
+                      hideLabel
+                      suffix="%"
+                      scale={100}
+                      max={100}
+                      value={y.rate}
+                      onChange={(v) => setYear(y.i, v)}
+                      className="charge-year-rate"
+                    />
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {mode === "yearly" && rates && (
+            <p className="charge-actions">
+              {rates.length < 10 && (
+                <button type="button" className="link-button" onClick={() => setRates([Math.min(1, Math.round(((rates[0] ?? 0) + 0.01) * 1000) / 1000), ...rates])}>
+                  Add an earlier year
+                </button>
+              )}
+              {rates.length > 2 && (
+                <button type="button" className="link-button link-quiet" onClick={() => setRates(rates.slice(1))}>
+                  Remove the earliest year
+                </button>
+              )}
+            </p>
+          )}
+          <p className="hint charge-hint">
+            {mode === "typical"
+              ? "Most lenders charge 1% in the final year and 1% more for each year before it, up to 5%. Your mortgage offer gives the real rates; change any here."
+              : "Each year runs to the month the charge ends. Your mortgage offer gives the rates."}
+            {hidden > 0 && ` ${hidden === 1 ? "One earlier year is" : `${hidden} earlier years are`} before your first payment, so not listed.`}
           </p>
-          <p className="hint charge-hint">Enter a rate for every year of the deal, first year first. The last year ends when the charge does.</p>
         </>
       )}
     </div>
   );
 }
+
+const monthIndexOf = (year: number, month: number): number => year * 12 + month - 1;
 
 const FREQUENCIES: { value: Overpayment["frequency"]; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -665,34 +850,6 @@ function OverpaymentRow({ overpayment: o, onChange, onRemove }: { overpayment: O
         </p>
       </div>
     </li>
-  );
-}
-
-function MonthSelect({ value, onChange, label }: { value: number; onChange: (month: number) => void; label?: string }) {
-  return (
-    <select className="field-input" aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
-      {MONTHS.map((name, i) => (
-        <option key={name} value={i + 1}>
-          {name}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-/** A month and a year under one label, e.g. "From: March 2027". */
-function MonthYearField({ label, month, year, onChange }: { label: string; month: number; year: number; onChange: (month: number, year: number) => void }) {
-  const id = useId();
-  return (
-    <div className="field field-month-year" role="group" aria-labelledby={id}>
-      <span id={id} className="field-label">
-        {label}
-      </span>
-      <span className="month-year">
-        <MonthSelect label={`${label} month`} value={month} onChange={(m) => onChange(m, year)} />
-        <NumberField label={`${label} year`} hideLabel value={year} integer min={1900} max={2200} onChange={(y) => onChange(month, y)} className="field-year" />
-      </span>
-    </div>
   );
 }
 

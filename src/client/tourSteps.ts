@@ -26,13 +26,19 @@ export const TOUR_STEPS: TourStep[] = [
     target: "part",
     tab: "mortgage",
     title: "Your mortgage",
-    body: "Enter what you owe at the first payment, the interest rate and the years and months left on the term. If your mortgage is split into parts on different deals, enter each one; Add part adds another.",
+    body: "Enter what you owe at the first payment and the years and months left on the term. If your mortgage is split into parts on different deals, enter each one: Add part adds another, and selecting a closed part opens it.",
   },
   {
     target: "part-extras",
     tab: "mortgage",
-    title: "When a deal ends",
-    body: "Add a rate change for the rate you'll move to when a fixed or tracker deal ends. If overpaying too much before then costs a charge, add when the charge ends and its rate, or a rate for each year (say 5%, then 4%). You'll be warned, with the likely charge, in any year you go over the allowance.",
+    title: "Its rate, and when the deal ends",
+    body: "Choose fixed, a tracker (the base rate plus a margin) or variable (a discount off the SVR), and enter the rate. Then choose what happens at the end of the deal: it reverts to your lender's standard variable rate (SVR) from the month after the date you enter, and you'll see what the payment goes to. If overpaying too much before then costs a charge, add an early repayment charge at the bottom of the part.",
+  },
+  {
+    target: "lender-rates",
+    tab: "mortgage",
+    title: "The SVR and base rate",
+    body: "Enter your lender's SVR and the Bank of England base rate. Add any base rate changes you expect: trackers follow them, and the SVR moves by as much.",
   },
   {
     target: "overpayments",

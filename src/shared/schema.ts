@@ -13,7 +13,16 @@ export const PartSchema = z.object({
   id: z.string(),
   name: z.string(),
   amount: z.number().nonnegative(),
+  /** The rate of a fixed deal (and of a part saved before rate types were added). */
   annualRate: z.number().min(0).max(1),
+  /**
+   * How the rate is set until the deal ends: "fixed" at annualRate, "tracker" at the base rate plus
+   * `margin`, or "variable" at the lender's standard variable rate (SVR) less `margin`. Fixed if not set.
+   */
+  rateType: z.enum(["fixed", "tracker", "variable"]).optional(),
+  margin: z.number().min(0).max(1).optional(),
+  /** The last month of the deal; from the month after, the part pays the SVR. The deal lasts the whole term if not set. */
+  dealEnd: z.object({ month: Month, year: z.number().int() }).optional(),
   /** The term left at the first payment: whole years, plus `termMonths` (0 to 11) if it isn't whole years. */
   termYears: z.number().int().min(0).max(50),
   termMonths: z.number().int().min(0).max(11).optional(),
@@ -32,6 +41,13 @@ export const PartSchema = z.object({
        * (the last covers the 12 months up to untilMonth/untilYear). Left out when not known.
        */
       rates: z.array(z.number().min(0).max(1)).min(1).max(10).optional(),
+      /**
+       * Charged at the typical rates instead: 1% in the charge's final year and 1% more for each year
+       * before it, up to 5%. Any rates entered are kept for switching back.
+       */
+      typical: z.boolean().optional(),
+      /** Ends when the part's deal ends, so untilMonth/untilYear follow the deal's end date. */
+      withDeal: z.boolean().optional(),
     })
     .optional(),
 }).refine((p) => termLength(p) > 0, { message: "A part's term must be at least a month", path: ["termMonths"] });
@@ -54,6 +70,14 @@ export const OverpaymentSchema = z.object({
   fromYear: z.number().int(),
   toMonth: Month,
   toYear: z.number().int(),
+});
+
+/** A new base rate from a calendar month on. */
+export const BaseRateChangeSchema = z.object({
+  id: z.string(),
+  fromMonth: Month,
+  fromYear: z.number().int(),
+  rate: z.number().min(0).max(1),
 });
 
 /**
@@ -85,8 +109,19 @@ export const ScenarioSchema = z.object({
   allocation: z.enum(["highest-rate-first", "by-balance", "by-payment", "within-allowance"]),
   /** "redirect": a cleared part's payment keeps going to the other parts. "stop": it stops. */
   whenPartClears: z.enum(["redirect", "stop"]),
+  /**
+   * When a rate change (or a deal ending) would lower a part's payment: "lower" pays the lender's new
+   * payment, as happens unless you ask; "keep" keeps paying the same, the extra coming off what's owed.
+   * "lower" if not set.
+   */
+  whenPaymentFalls: z.enum(["keep", "lower"]).optional(),
   /** How much can be overpaid each year without a charge, while a part has an early repayment charge. */
   overpaymentAllowance: OverpaymentAllowanceSchema.optional(),
+  /** The lender's standard variable rate, paid after a deal ends and the base of a variable deal. */
+  svr: z.number().min(0).max(1).optional(),
+  /** The Bank of England base rate that tracker deals follow, and how it's expected to change. */
+  baseRate: z.number().min(0).max(1).optional(),
+  baseRateChanges: z.array(BaseRateChangeSchema).optional(),
 });
 
 export const ScenarioFileSchema = z.object({
@@ -130,6 +165,7 @@ export function parseScenarioFile(raw: unknown): ScenarioFile {
 }
 
 export type RateChange = z.infer<typeof RateChangeSchema>;
+export type BaseRateChange = z.infer<typeof BaseRateChangeSchema>;
 export type Part = z.infer<typeof PartSchema>;
 export type EarlyRepaymentCharge = NonNullable<Part["earlyRepaymentCharge"]>;
 export type Overpayment = z.infer<typeof OverpaymentSchema>;

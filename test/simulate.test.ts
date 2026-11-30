@@ -476,6 +476,63 @@ describe("simulate, rate changes", () => {
   });
 });
 
+describe("simulate, deals that end", () => {
+  it("works the payment out again over the term left when a deal reverts to the SVR", () => {
+    // £12,000 at 0% over 2 years is £500 a month; after a year, £6,000 is left to pay over 12
+    // months at the 12% SVR, which is £533.09 a month.
+    const s = scenario({ svr: 0.12, parts: [part({ amount: 12_000, annualRate: 0, termYears: 2, dealEnd: { month: 12, year: 2026 } })] });
+
+    const result = simulate(s);
+
+    expect([result.months[11]?.partPayments[0], result.months[12]?.partPayments[0]]).toEqual([500, 533.09]);
+  });
+
+  it("changes a tracker's payment when the base rate changes", () => {
+    const s = scenario({
+      baseRate: 0.04,
+      baseRateChanges: [{ id: "c", fromMonth: 7, fromYear: 2026, rate: 0.03 }],
+      parts: [part({ amount: 80_000, annualRate: 0, termYears: 25, rateType: "tracker", margin: 0.01 })],
+    });
+
+    const result = simulate(s);
+
+    expect([result.months[5]?.partRates[0], result.months[6]?.partRates[0]]).toEqual([0.05, 0.04]);
+  });
+
+  it("charges the SVR's interest once a deal ends", () => {
+    // £12,000 at 0% over 13 months is £923.08 a month, leaving £923.04 when the deal ends in
+    // December 2026; a month at the 12% SVR (1%) on that is £9.23.
+    const s = scenario({ svr: 0.12, parts: [part({ amount: 12_000, annualRate: 0, termYears: 1, termMonths: 1, dealEnd: { month: 12, year: 2026 } })] });
+
+    const result = simulate(s);
+
+    expect(result.months[12]?.interest).toBe(9.23);
+  });
+});
+
+describe("simulate, when a rate change lowers the payment", () => {
+  // £12,000 at 0% over 2 years is £500 a month. £1,200 overpaid in June 2026 leaves £4,800 when the
+  // rate is set again after a year (still 0%), which the lender spreads over 12 months: £400.
+  const plan = (whenPaymentFalls?: "keep" | "lower") =>
+    scenario({
+      whenPaymentFalls,
+      parts: [part({ amount: 12_000, annualRate: 0, termYears: 2, rateChanges: [{ id: "r", afterMonths: 12, annualRate: 0 }] })],
+      overpayments: [overpayment({ frequency: "one-off", amount: 1_200, fromMonth: 6 })],
+    });
+
+  it.each([
+    { setting: undefined, name: "pays the lender's lower payment by default", expected: { year: 2027, month: 12 } },
+    { setting: "lower" as const, name: "pays the lender's lower payment", expected: { year: 2027, month: 12 } },
+    { setting: "keep" as const, name: "keeps paying £500, so it's paid off two months sooner", expected: { year: 2027, month: 10 } },
+  ])("$name", ({ setting, expected }) => {
+    expect(simulate(plan(setting)).payoff).toEqual(expected);
+  });
+
+  it("counts what's kept above the lender's payment as an overpayment", () => {
+    expect(simulate(plan("keep")).months[12]?.partOverpaid).toEqual([100]);
+  });
+});
+
 describe("simulate, edge cases", () => {
   it("has no payoff date when there is nothing to repay", () => {
     const result = simulate(scenario({ parts: [] }));

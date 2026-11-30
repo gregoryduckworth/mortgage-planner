@@ -700,15 +700,12 @@ select.field-input {
   background: var(--surface);
 }
 
-.part-body {
-  padding: 12px 14px 10px;
-}
-
 /* The part's name is its heading, edited in place; a box shows on hover and focus. */
 .part-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 0 12px;
   padding: 6px 14px;
   border-bottom: 1px solid var(--rule);
   border-radius: 9px 9px 0 0;
@@ -1425,47 +1422,30 @@ select.field-input {
 
 .charge-year {
   display: grid;
-  grid-template-columns: 4.25rem minmax(0, 1fr) 96px;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  grid-template-areas: "name rate" "dates rate";
   align-items: center;
-  gap: 12px;
+  column-gap: 12px;
   padding: 6px 0;
   border-bottom: 1px solid var(--grid);
 }
 
+/* How much of the charge is left, with that year's dates under it, and its rate to the right */
 .charge-year-name {
+  grid-area: name;
   font-size: 0.875rem;
   font-weight: 600;
 }
 
 .charge-year-dates {
-  font-size: 0.875rem;
+  grid-area: dates;
+  font-size: 0.8125rem;
   color: var(--ink-2);
 }
 
 .charge-year .charge-year-rate {
+  grid-area: rate;
   flex: none;
-}
-
-/* Narrow screens: the dates go under the year, so neither wraps. */
-@media (max-width: 560px) {
-  .charge-year {
-    grid-template-columns: minmax(0, 1fr) 88px;
-    grid-template-areas: "name rate" "dates rate";
-    row-gap: 0;
-  }
-
-  .charge-year-name {
-    grid-area: name;
-  }
-
-  .charge-year-dates {
-    grid-area: dates;
-    font-size: 0.8125rem;
-  }
-
-  .charge-year .charge-year-rate {
-    grid-area: rate;
-  }
 }
 
 .charge-rates .segment span {
@@ -1712,4 +1692,177 @@ select.field-input {
 
 .within-note {
   margin-top: 16px;
+}
+
+/* An open part: its amount and term, then a section each for its rate, early repayment charge and
+   rate changes, divided by light rules, then a footer to add what's missing or remove the part. */
+.part-body {
+  padding: 14px 16px 12px;
+}
+
+.part-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--grid);
+}
+
+.part-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.part-section-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.rate-type .segment span {
+  white-space: nowrap;
+}
+
+/* What happens when the deal ends: a choice under its label, then the date it ends if it reverts */
+.deal-after {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.deal-after .segment span {
+  white-space: nowrap;
+}
+
+.deal-until {
+  margin-top: 12px;
+}
+
+.rate-now,
+.deal-outlook {
+  margin: 8px 0 0;
+}
+
+.part-section .charge-rates {
+  margin-top: 12px;
+}
+
+.part-section .rules {
+  margin-bottom: 0;
+}
+
+.part-footer {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--grid);
+}
+
+/* The lender's SVR and the base rate, under the parts */
+.lender-rates .field-row {
+  margin-bottom: 12px;
+}
+
+.lender-rates .part-actions {
+  margin: 0;
+}
+
+/* A closed part: its name, payment and a sentence about it on the header's shading. Selecting it
+   opens it, and closes the part that was open. */
+.part-summary {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 14px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.part-summary:hover .part-summary-name {
+  color: var(--accent);
+}
+
+.part-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.part-summary-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.part-summary-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.part-summary-text {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.part-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 3px 0;
+  border-right: 1.75px solid var(--ink-2);
+  border-bottom: 1.75px solid var(--ink-2);
+  transform: rotate(45deg);
+}
+
+/* The open part's close button: the closed parts' chevron, turned up */
+.part-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.part-close .part-chevron {
+  margin: 4px 0 0;
+  transform: rotate(225deg);
+}
+
+.part-close:hover {
+  background: var(--grid);
+}
+
+.part-close:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* Remove sits apart from the part's other actions, at the far end */
+.part-remove {
+  margin-left: auto;
+}
+
+/* When the early repayment charge ends: first in its section, so no space above */
+.deal-after.charge-end {
+  margin-top: 0;
+}
+
+.charge-until {
+  margin: 8px 0 0;
 }
